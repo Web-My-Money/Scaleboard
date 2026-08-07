@@ -2,6 +2,9 @@
   "name": "scaleboard",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build:tokens": "tsx scripts/build-design-tokens.ts",
     "predev": "npm run build:tokens",
