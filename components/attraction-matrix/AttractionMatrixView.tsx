@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { useTranslations } from "next-intl";
 import type { Client, Brief } from "@/lib/schemas";
 import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
 import { GenerateButton } from "@/components/common/GenerateButton";
@@ -30,6 +31,7 @@ interface Props {
 }
 
 export function AttractionMatrixView({ client, brief, analyses }: Props) {
+  const t = useTranslations("modules");
   const [creative, setCreative] = useState("");
   const [result, setResult] = useState<AnyObj | null>(null);
   const [viewHistory, setViewHistory] = useState(false);
@@ -65,15 +67,15 @@ export function AttractionMatrixView({ client, brief, analyses }: Props) {
         <div>
           <p className="label-caps mb-2">{client.vertical}</p>
           <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: "var(--color-text)" }}>
-            {client.name} — Attraction Matrix
+            {client.name} — {t("attractionMatrix.title")}
           </h1>
           <p className="text-sm mt-1" style={{ color: "var(--color-secondary)" }}>
-            Análisis filosófico-estratégico basado en las 5 dimensiones de Byung-Chul Han.
+            {t("attractionMatrix.subtitle")}
           </p>
         </div>
         {analyses.length > 0 && (
           <button onClick={() => setViewHistory(!viewHistory)} className="btn-ghost text-sm">
-            {viewHistory ? "← Analizar" : `History (${analyses.length})`}
+            {viewHistory ? `← ${t("common.back")}` : `${t("common.history")} (${analyses.length})`}
           </button>
         )}
       </div>
@@ -112,8 +114,8 @@ export function AttractionMatrixView({ client, brief, analyses }: Props) {
             onRun={analyze}
             onCancel={gen.cancel}
             disabled={!creative.trim()}
-            label="Analizar con Attraction Matrix"
-            runningLabel="Analizando…"
+            label={t("attractionMatrix.generate")}
+            runningLabel={t("attractionMatrix.status")}
           />
         </div>
       )}

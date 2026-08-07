@@ -111,5 +111,89 @@
     "name": "Name",
     "email": "Email",
     "submit": "Create admin"
+  },
+  "modules": {
+    "common": {
+      "generate": "Generate",
+      "regenerate": "Regenerate",
+      "generating": "Generating…",
+      "cancel": "Cancel",
+      "copyJson": "Copy JSON",
+      "copied": "Copied",
+      "exportCsv": "Export CSV",
+      "noBrief": "Commit a brief during onboarding first.",
+      "noPermission": "You don't have permission to run this",
+      "history": "History",
+      "back": "Back",
+      "empty": "Nothing generated yet.",
+      "partialFailure": "Some blocks did not complete"
+    },
+    "strategy": {
+      "title": "Strategy",
+      "generate": "Generate Strategy",
+      "status": "Running parallel generation…",
+      "tabs": {
+        "angles": "Angles",
+        "hooks": "Hooks",
+        "channels": "Channels",
+        "lp": "Landing Page",
+        "journey": "Journey"
+      },
+      "belief": "Belief",
+      "counter": "Counter",
+      "emotion": "Emotion",
+      "hero": "Hero",
+      "objection": "Objection",
+      "drop": "drop"
+    },
+    "financials": {
+      "title": "Financial Model",
+      "generate": "Generate Model",
+      "status": "Building financial model…",
+      "budget": "Budget",
+      "kpi": "KPI"
+    },
+    "creativeRequest": {
+      "title": "Creative Request",
+      "generate": "Generate Creative Request",
+      "status": "Generating creative request…",
+      "angle": "Angle",
+      "platform": "Platform",
+      "objective": "Objective",
+      "funnelStage": "Funnel stage",
+      "notes": "Notes",
+      "statics": "Statics",
+      "videos": "Videos",
+      "carousels": "Carousels",
+      "pickOne": "Pick at least one static, video, or carousel."
+    },
+    "emailFlows": {
+      "title": "Email Flows",
+      "generate": "Generate Flow",
+      "status": "Writing the flow…",
+      "steps": "Steps",
+      "trigger": "Trigger",
+      "duration": "Duration"
+    },
+    "testLab": {
+      "title": "Test Lab",
+      "generate": "Generate Tests",
+      "status": "Prioritising experiments with ICE + Bullseye…",
+      "needsStrategy": "Run Strategy first so angles pre-load into the experiments.",
+      "board": "Board",
+      "bullseye": "Bullseye",
+      "status_": "Status"
+    },
+    "attractionMatrix": {
+      "title": "Attraction Matrix",
+      "subtitle": "Strategic analysis based on Byung-Chul Han's 5 dimensions of attraction.",
+      "generate": "Analyze with Attraction Matrix",
+      "status": "Analyzing…",
+      "creativeLabel": "Creative or copy to analyze",
+      "creativePlaceholder": "Paste the ad copy, concept, or landing page section…",
+      "before": "Before",
+      "after": "After",
+      "totalScore": "Total score"
+    }
   }
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { useTranslations } from "next-intl";
 import type { Client, Brief } from "@/lib/schemas";
 import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
 import { GenerateButton } from "@/components/common/GenerateButton";
@@ -33,6 +34,7 @@ interface Props {
 }
 
 export function EmailFlowsView({ client, brief, savedFlows }: Props) {
+  const t = useTranslations("modules");
   const [activeFlow, setActiveFlow] = useState<FlowType>("lead-nurture");
   const [flows, setFlows] = useState<Record<string, AnyObj | null>>(() => {
     const init: Record<string, AnyObj | null> = {};
@@ -92,17 +94,17 @@ export function EmailFlowsView({ client, brief, savedFlows }: Props) {
         <div>
           <p className="label-caps mb-2">{client.vertical}</p>
           <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: "var(--color-text)" }}>
-            {client.name} — Email Flows
+            {client.name} — {t("emailFlows.title")}
           </h1>
           <p className="text-sm mt-1" style={{ color: "var(--color-secondary)" }}>
-            6 flujos GHL-ready. Genera, revisa y exporta para importar en GoHighLevel.
+            {FLOW_CONFIG.length} · GoHighLevel
           </p>
         </div>
       </div>
 
       {!brief && (
         <div className="glass-card p-4 text-sm text-center" style={{ color: "var(--color-secondary)" }}>
-          Completa el onboarding y aprueba el brief primero.
+          {t("common.noBrief")}
         </div>
       )}
 
@@ -143,19 +145,19 @@ export function EmailFlowsView({ client, brief, savedFlows }: Props) {
             </div>
             {currentFlow && (
               <p className="text-sm mt-1" style={{ color: "var(--color-secondary)" }}>
-                {currentFlow.totalDuration} · {(currentFlow.steps ?? []).length} steps · {currentFlow.trigger}
+                {currentFlow.totalDuration} · {(currentFlow.steps ?? []).length} {t("emailFlows.steps")} · {currentFlow.trigger}
               </p>
             )}
           </div>
           <div className="flex gap-2">
             {currentFlow && (
               <>
-                <button onClick={exportAll} className="btn-ghost text-sm">Export CSV</button>
+                <button onClick={exportAll} className="btn-ghost text-sm">{t("common.exportCsv")}</button>
                 <button
                   onClick={() => copyText("json", JSON.stringify(currentFlow, null, 2))}
                   className="btn-ghost text-sm"
                 >
-                  {copied === "json" ? "✓ Copied" : "Copy JSON"}
+                  {copied === "json" ? `✓ ${t("common.copied")}` : t("common.copyJson")}
                 </button>
               </>
             )}
@@ -165,7 +167,7 @@ export function EmailFlowsView({ client, brief, savedFlows }: Props) {
               onRun={generate}
               onCancel={gen.cancel}
               disabled={!brief}
-              label={currentFlow ? "Regenerate" : "Generate Flow"}
+              label={currentFlow ? t("common.regenerate") : t("emailFlows.generate")}
             />
           </div>
         </div>
@@ -174,7 +176,7 @@ export function EmailFlowsView({ client, brief, savedFlows }: Props) {
 
         {generating && !currentFlow && (
           <div className="glass-card p-4 flex items-center gap-3 text-sm" style={{ color: "var(--color-secondary)" }}>
-            <span className="spinner" /> Building {config.label} flow for GHL…
+            <span className="spinner" /> {t("emailFlows.status")}
           </div>
         )}
 

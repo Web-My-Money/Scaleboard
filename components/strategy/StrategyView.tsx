@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { useTranslations } from "next-intl";
 import type { Client, Brief } from "@/lib/schemas";
 import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
 import { GenerateButton } from "@/components/common/GenerateButton";
@@ -30,6 +31,7 @@ interface Props {
 type Phase = "idle" | "generating" | "done" | "error";
 
 export function StrategyView({ client, brief, initialAngles, initialHooks, initialChannels, initialLp, initialJourney }: Props) {
+  const t = useTranslations("modules");
   const [angles, setAngles] = useState<AnyObj[]>(initialAngles ?? []);
   const [hooks, setHooks] = useState<AnyObj[]>(initialHooks ?? []);
   const [channels, setChannels] = useState<unknown>(initialChannels);
@@ -89,11 +91,11 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
 
   const hasPack = angles.length > 0;
   const TABS = [
-    { key: "angles", label: `Angles (${angles.length})` },
-    { key: "hooks", label: `Hooks (${hooks.length})` },
-    { key: "channels", label: "Channels" },
-    { key: "lp", label: "Landing Page" },
-    { key: "journey", label: "Journey" },
+    { key: "angles", label: `${t("strategy.tabs.angles")} (${angles.length})` },
+    { key: "hooks", label: `${t("strategy.tabs.hooks")} (${hooks.length})` },
+    { key: "channels", label: t("strategy.tabs.channels") },
+    { key: "lp", label: t("strategy.tabs.lp") },
+    { key: "journey", label: t("strategy.tabs.journey") },
   ] as const;
 
   return (
@@ -102,7 +104,7 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
       <div className="flex items-start justify-between gap-4">
         <div>
           <div className="label-caps text-secondary mb-1">{client.vertical}</div>
-          <h1 className="text-2xl font-bold">{client.name} — Strategy</h1>
+          <h1 className="text-2xl font-bold">{client.name} — {t("strategy.title")}</h1>
           {brief && (
             <p className="text-sm text-secondary mt-1 max-w-2xl">
               {brief.frontmatter.offer}
@@ -112,7 +114,7 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
         <div className="flex gap-2 shrink-0">
           {hasPack && (
             <button onClick={copyAll} className="glass-card px-3 py-2 text-sm hover:bg-glass-elevated">
-              {copied ? "✓ Copied" : "Copy JSON"}
+              {copied ? `✓ ${t("common.copied")}` : t("common.copyJson")}
             </button>
           )}
           <GenerateButton
@@ -121,7 +123,7 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
             onRun={generate}
             onCancel={gen.cancel}
             disabled={!brief}
-            label={hasPack ? "Regenerate" : "Generate Strategy"}
+            label={hasPack ? t("common.regenerate") : t("strategy.generate")}
             className="bg-primary text-white font-medium px-4 py-2 rounded-md-token text-sm disabled:opacity-50 hover:opacity-90"
           />
         </div>
@@ -129,14 +131,14 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
 
       {!brief && (
         <div className="glass-card p-6 text-center text-secondary text-sm">
-          Complete onboarding and commit a brief first.
+          {t("common.noBrief")}
         </div>
       )}
 
       {phase === "generating" && (
         <div className="glass-card p-4 flex items-center gap-3 text-sm text-secondary">
           <span className="inline-block w-4 h-4 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-          {status || "Running parallel generation…"}
+          {status || t("strategy.status")}
         </div>
       )}
 
@@ -146,7 +148,7 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
 
       {warnings.length > 0 && (
         <div className="glass-card p-4 text-sm text-warning" role="status">
-          <div className="font-medium mb-1">Some blocks did not complete</div>
+          <div className="font-medium mb-1">{t("common.partialFailure")}</div>
           <ul className="list-disc pl-5 space-y-0.5">
             {warnings.map((w) => (
               <li key={w}>{w}</li>
@@ -185,9 +187,9 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
                     </div>
                   </div>
                   <div className="text-xs text-secondary space-y-0.5">
-                    <div><span className="text-text font-medium">Belief: </span>{a.belief}</div>
-                    <div><span className="text-text font-medium">Counter: </span>{a.counter}</div>
-                    <div><span className="text-text font-medium">Emotion: </span>{a.emotion}</div>
+                    <div><span className="text-text font-medium">{t("strategy.belief")}: </span>{a.belief}</div>
+                    <div><span className="text-text font-medium">{t("strategy.counter")}: </span>{a.counter}</div>
+                    <div><span className="text-text font-medium">{t("strategy.emotion")}: </span>{a.emotion}</div>
                   </div>
                   <p className="text-sm text-text mt-1">{a.proposition}</p>
                   <div className="flex flex-wrap gap-1 mt-1">
@@ -240,7 +242,7 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
           {activeTab === "lp" && lp && (
             <div className="flex flex-col gap-4">
               <div className="glass-card-elevated p-4">
-                <div className="label-caps text-secondary mb-1">Hero</div>
+                <div className="label-caps text-secondary mb-1">{t("strategy.hero")}</div>
                 <div className="font-bold text-lg">{(lp as AnyObj).hero}</div>
                 <div className="text-secondary text-sm mt-1">{(lp as AnyObj).sub}</div>
               </div>
@@ -253,7 +255,7 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
                   <div className="font-medium">{s.headline}</div>
                   <div className="text-sm text-secondary mt-1">{s.copy}</div>
                   {s.cta && <div className="text-sm text-primary mt-1">→ {s.cta}</div>}
-                  {s.objection && <div className="text-xs text-secondary italic mt-1">Objection: {s.objection}</div>}
+                  {s.objection && <div className="text-xs text-secondary italic mt-1">{t("strategy.objection")}: {s.objection}</div>}
                 </div>
               ))}
             </div>
@@ -272,7 +274,7 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
                       <span className="font-semibold text-sm">{s.name}</span>
                       <span className="label-caps glass-card px-2 py-0.5 text-secondary">{s.type}</span>
                       <span className="label-caps glass-card px-2 py-0.5 text-secondary">{s.channel}</span>
-                      <span className={`label-caps ${RISK_COLOR[s.drop] ?? "text-secondary"}`}>drop: {s.drop}</span>
+                      <span className={`label-caps ${RISK_COLOR[s.drop] ?? "text-secondary"}`}>{t("strategy.drop")}: {s.drop}</span>
                     </div>
                     <div className="text-sm text-secondary italic">&ldquo;{s.thought}&rdquo;</div>
                     <div className="text-sm mt-1">{s.message}</div>

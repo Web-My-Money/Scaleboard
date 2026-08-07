@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { useTranslations } from "next-intl";
 import type { Client, Brief } from "@/lib/schemas";
 import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
 import { GenerateButton } from "@/components/common/GenerateButton";
@@ -51,6 +52,7 @@ function Stepper({ label, value, onChange, min = 0, max = 8 }: {
 }
 
 export function CreativeRequestView({ client, brief, angles, savedList }: Props) {
+  const t = useTranslations("modules");
   const [selectedAngleId, setSelectedAngleId] = useState(angles[0]?.id ?? "");
   const [platform, setPlatform] = useState("Meta");
   const [objective, setObjective] = useState("Leads");
@@ -214,7 +216,7 @@ export function CreativeRequestView({ client, brief, angles, savedList }: Props)
           {error && <p className="text-sm text-danger" role="alert">{error}</p>}
           {totalRequested === 0 && (
             <p className="text-sm" style={{ color: "var(--color-secondary)" }}>
-              Pick at least one static, video, or carousel.
+              {t("creativeRequest.pickOne")}
             </p>
           )}
 
@@ -224,8 +226,8 @@ export function CreativeRequestView({ client, brief, angles, savedList }: Props)
             onRun={generate}
             onCancel={gen.cancel}
             disabled={totalRequested === 0}
-            label="Generate Creative Request"
-            runningLabel="Generating creative request…"
+            label={t("creativeRequest.generate")}
+            runningLabel={t("creativeRequest.status")}
             className="bg-primary text-white font-semibold rounded-md-token py-2.5 disabled:opacity-50 hover:opacity-90"
           />
         </div>

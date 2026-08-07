@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { AppSettingsSchema, DEFAULT_APP_SETTINGS } from "@/lib/schemas";
 import type { AppSettings } from "@/lib/schemas";
-import { writeJsonAtomic } from "@/lib/repo/atomic-write";
+import { writeJsonAtomic, withFileLock } from "@/lib/repo/atomic-write";
 import { exists } from "@/lib/repo/paths";
 
 function settingsPath(): string {
@@ -22,12 +22,15 @@ export async function readAppSettings(): Promise<AppSettings> {
 export async function writeAppSettings(
   patch: Partial<Omit<AppSettings, "updatedAt">>,
 ): Promise<AppSettings> {
-  const current = await readAppSettings();
-  const merged: AppSettings = AppSettingsSchema.parse({
-    ...current,
-    ...patch,
-    updatedAt: new Date().toISOString(),
+  const file = settingsPath();
+  return withFileLock(file, async () => {
+    const current = await readAppSettings();
+    const merged: AppSettings = AppSettingsSchema.parse({
+      ...current,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    });
+    await writeJsonAtomic(file, merged);
+    return merged;
   });
-  await writeJsonAtomic(settingsPath(), merged);
-  return merged;
 }

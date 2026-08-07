@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { useTranslations } from "next-intl";
 import type { Client, Brief } from "@/lib/schemas";
 import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
 import { GenerateButton } from "@/components/common/GenerateButton";
@@ -36,6 +37,7 @@ interface Props {
 }
 
 export function TestLabView({ client, brief, angles, initialData }: Props) {
+  const t = useTranslations("modules");
   const [data, setData] = useState<AnyObj | null>(initialData as AnyObj | null);
   const [view, setView] = useState<"board" | "bullseye">("board");
   const experiments: AnyObj[] = data?.experiments ?? [];
@@ -89,15 +91,15 @@ export function TestLabView({ client, brief, angles, initialData }: Props) {
         <div>
           <p className="label-caps mb-2">{client.vertical}</p>
           <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: "var(--color-text)" }}>
-            {client.name} — Test Lab
+            {client.name} — {t("testLab.title")}
           </h1>
           <p className="text-sm mt-1" style={{ color: "var(--color-secondary)" }}>
-            {experiments.length > 0 ? `${experiments.length} experimentos · ICE+Bullseye Framework` : "Genera 6 experimentos priorizados desde el brief y ángulos de estrategia."}
+            {experiments.length > 0 ? `${experiments.length} · ICE + Bullseye` : t("common.empty")}
           </p>
         </div>
         <div className="flex gap-2">
           {experiments.length > 0 && (
-            <button onClick={exportCSV} className="btn-ghost text-sm">Export CSV</button>
+            <button onClick={exportCSV} className="btn-ghost text-sm">{t("common.exportCsv")}</button>
           )}
           <GenerateButton
             action="module.test-lab.run"
@@ -105,15 +107,15 @@ export function TestLabView({ client, brief, angles, initialData }: Props) {
             onRun={generate}
             onCancel={gen.cancel}
             disabled={!brief}
-            label={data ? "Regenerate" : "Generate Tests"}
+            label={data ? t("common.regenerate") : t("testLab.generate")}
           />
         </div>
       </div>
 
-      {!brief && <div className="glass-card p-4 text-sm text-center" style={{ color: "var(--color-secondary)" }}>Completa el onboarding primero.</div>}
-      {angles.length === 0 && brief && <div className="glass-card p-3 text-sm" style={{ color: "var(--color-secondary)" }}>💡 Corre Strategy primero para que los ángulos se pre-carguen en los experimentos.</div>}
+      {!brief && <div className="glass-card p-4 text-sm text-center" style={{ color: "var(--color-secondary)" }}>{t("common.noBrief")}</div>}
+      {angles.length === 0 && brief && <div className="glass-card p-3 text-sm" style={{ color: "var(--color-secondary)" }}>💡 {t("testLab.needsStrategy")}</div>}
       {error && <p className="text-sm" role="alert" style={{ color: "var(--color-error)" }}>{error}</p>}
-      {generating && <div className="glass-card p-4 flex items-center gap-3 text-sm" style={{ color: "var(--color-secondary)" }}><span className="spinner" />Priorizando experimentos con ICE+Bullseye…</div>}
+      {generating && <div className="glass-card p-4 flex items-center gap-3 text-sm" style={{ color: "var(--color-secondary)" }}><span className="spinner" />{t("testLab.status")}</div>}
 
       {experiments.length > 0 && (
         <>
@@ -124,7 +126,7 @@ export function TestLabView({ client, brief, angles, initialData }: Props) {
                 <button key={v} onClick={() => setView(v)}
                   className="module-tab"
                   style={view === v ? { background: "var(--pearl-aqua)", color: "#040404", fontWeight: 600, borderRadius: "8px", boxShadow: "var(--shadow-glow-sm)" } : {}}>
-                  {v === "board" ? "📋 Board" : "🎯 Bullseye"}
+                  {v === "board" ? `📋 ${t("testLab.board")}` : `🎯 ${t("testLab.bullseye")}`}
                 </button>
               ))}
             </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { useTranslations } from "next-intl";
 import type { Client, Brief } from "@/lib/schemas";
 import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
 import { GenerateButton } from "@/components/common/GenerateButton";
@@ -22,6 +23,7 @@ const ALERT_STYLES: Record<string, string> = {
 export function FinancialsView({ client, brief, initialData }: {
   client: Client; brief: Brief | null; initialData: unknown;
 }) {
+  const t = useTranslations("modules");
   const [data, setData] = useState<AnyObj | null>(initialData as AnyObj | null);
   const [copied, setCopied] = useState(false);
 
@@ -53,13 +55,13 @@ export function FinancialsView({ client, brief, initialData }: {
       <div className="flex items-start justify-between gap-4">
         <div>
           <div className="label-caps text-secondary mb-1">{client.vertical}</div>
-          <h1 className="text-2xl font-bold">{client.name} — Financial Model</h1>
-          {brief && <p className="text-sm text-secondary mt-1">Budget: {brief.frontmatter.budget} · KPI: {brief.frontmatter.kpi}</p>}
+          <h1 className="text-2xl font-bold">{client.name} — {t("financials.title")}</h1>
+          {brief && <p className="text-sm text-secondary mt-1">{t("financials.budget")}: {brief.frontmatter.budget} · {t("financials.kpi")}: {brief.frontmatter.kpi}</p>}
         </div>
         <div className="flex gap-2">
           {data && (
             <button onClick={copyAll} className="glass-card px-3 py-2 text-sm hover:bg-glass-elevated">
-              {copied ? "✓ Copied" : "Copy JSON"}
+              {copied ? `✓ ${t("common.copied")}` : t("common.copyJson")}
             </button>
           )}
           <GenerateButton
@@ -68,19 +70,19 @@ export function FinancialsView({ client, brief, initialData }: {
             onRun={generate}
             onCancel={gen.cancel}
             disabled={!brief}
-            label={data ? "Regenerate" : "Generate Model"}
+            label={data ? t("common.regenerate") : t("financials.generate")}
             className="bg-primary text-white font-medium px-4 py-2 rounded-md-token text-sm disabled:opacity-50 hover:opacity-90"
           />
         </div>
       </div>
 
       {!brief && (
-        <div className="glass-card p-4 text-sm text-secondary text-center">Complete onboarding first.</div>
+        <div className="glass-card p-4 text-sm text-secondary text-center">{t("common.noBrief")}</div>
       )}
       {generating && (
         <div className="glass-card p-4 flex items-center gap-3 text-sm text-secondary">
           <span className="inline-block w-4 h-4 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-          Building financial model…
+          {t("financials.status")}
         </div>
       )}
       {error && <div className="glass-card p-4 text-sm text-danger" role="alert">{error}</div>}
