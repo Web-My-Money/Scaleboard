@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { useTranslations } from "next-intl";
 import type { Client, Brief } from "@/lib/schemas";
+import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
+import { GenerateButton } from "@/components/common/GenerateButton";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyObj = Record<string, any>;
@@ -31,57 +34,35 @@ interface Props {
 }
 
 export function EmailFlowsView({ client, brief, savedFlows }: Props) {
+  const t = useTranslations("modules");
   const [activeFlow, setActiveFlow] = useState<FlowType>("lead-nurture");
   const [flows, setFlows] = useState<Record<string, AnyObj | null>>(() => {
     const init: Record<string, AnyObj | null> = {};
     savedFlows.forEach(({ type, data }) => { init[type] = data as AnyObj | null; });
     return init;
   });
-  const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
   const currentFlow = flows[activeFlow];
   const config = FLOW_CONFIG.find((f) => f.type === activeFlow)!;
 
-  async function generate() {
-    setGenerating(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/clients/${client.id}/email-flows`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ flowType: activeFlow }),
-      });
-      if (!res.ok || !res.body) {
-        const b = await res.json().catch(() => null);
-        setError(b?.error ?? `HTTP ${res.status}`);
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx = buf.indexOf("\n\n");
-        while (idx >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2);
-          idx = buf.indexOf("\n\n");
-          if (!line.startsWith("data: ")) continue;
-          const evt = JSON.parse(line.slice(6)) as AnyObj;
-          if (evt.type === "done") setFlows((f) => ({ ...f, [activeFlow]: evt.data as AnyObj }));
-          if (evt.type === "error") setError(String(evt.error));
-        }
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setGenerating(false);
-    }
-  }
+  const onEvent = useCallback(
+    (evt: SseEvent) => {
+      if (evt.type !== "done") return false;
+      const flowType = String(evt.flowType ?? activeFlow);
+      setFlows((f) => ({ ...f, [flowType]: evt.data as AnyObj }));
+      return true;
+    },
+    [activeFlow],
+  );
+
+  const gen = useSseGeneration({ onEvent });
+  const { error } = gen;
+  const generating = gen.isRunning;
+  const generate = useCallback(
+    () => gen.run(`/api/clients/${client.id}/email-flows`, { flowType: activeFlow }),
+    [gen, client.id, activeFlow],
+  );
 
   function copyText(key: string, text: string) {
     navigator.clipboard.writeText(text);
@@ -113,17 +94,17 @@ export function EmailFlowsView({ client, brief, savedFlows }: Props) {
         <div>
           <p className="label-caps mb-2">{client.vertical}</p>
           <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: "var(--color-text)" }}>
-            {client.name} — Email Flows
+            {client.name} — {t("emailFlows.title")}
           </h1>
           <p className="text-sm mt-1" style={{ color: "var(--color-secondary)" }}>
-            6 flujos GHL-ready. Genera, revisa y exporta para importar en GoHighLevel.
+            {FLOW_CONFIG.length} · GoHighLevel
           </p>
         </div>
       </div>
 
       {!brief && (
         <div className="glass-card p-4 text-sm text-center" style={{ color: "var(--color-secondary)" }}>
-          Completa el onboarding y aprueba el brief primero.
+          {t("common.noBrief")}
         </div>
       )}
 
@@ -164,31 +145,30 @@ export function EmailFlowsView({ client, brief, savedFlows }: Props) {
             </div>
             {currentFlow && (
               <p className="text-sm mt-1" style={{ color: "var(--color-secondary)" }}>
-                {currentFlow.totalDuration} · {(currentFlow.steps ?? []).length} steps · {currentFlow.trigger}
+                {currentFlow.totalDuration} · {(currentFlow.steps ?? []).length} {t("emailFlows.steps")} · {currentFlow.trigger}
               </p>
             )}
           </div>
           <div className="flex gap-2">
             {currentFlow && (
               <>
-                <button onClick={exportAll} className="btn-ghost text-sm">Export CSV</button>
+                <button onClick={exportAll} className="btn-ghost text-sm">{t("common.exportCsv")}</button>
                 <button
                   onClick={() => copyText("json", JSON.stringify(currentFlow, null, 2))}
                   className="btn-ghost text-sm"
                 >
-                  {copied === "json" ? "✓ Copied" : "Copy JSON"}
+                  {copied === "json" ? `✓ ${t("common.copied")}` : t("common.copyJson")}
                 </button>
               </>
             )}
-            <button
-              onClick={generate}
-              disabled={generating || !brief}
-              className="btn-primary"
-            >
-              {generating ? (
-                <span className="flex items-center gap-2"><span className="spinner" /> Generating…</span>
-              ) : currentFlow ? "Regenerate" : "Generate Flow"}
-            </button>
+            <GenerateButton
+              action="module.email-flows.edit"
+              isRunning={generating}
+              onRun={generate}
+              onCancel={gen.cancel}
+              disabled={!brief}
+              label={currentFlow ? t("common.regenerate") : t("emailFlows.generate")}
+            />
           </div>
         </div>
 
@@ -196,7 +176,7 @@ export function EmailFlowsView({ client, brief, savedFlows }: Props) {
 
         {generating && !currentFlow && (
           <div className="glass-card p-4 flex items-center gap-3 text-sm" style={{ color: "var(--color-secondary)" }}>
-            <span className="spinner" /> Building {config.label} flow for GHL…
+            <span className="spinner" /> {t("emailFlows.status")}
           </div>
         )}
 

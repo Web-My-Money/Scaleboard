@@ -8,6 +8,7 @@ import { getGuidelinesRepo } from "@/lib/guidelines";
 import { getClientRepo } from "@/lib/repo";
 import { extractFromBuffer } from "@/lib/extract/extract-text";
 import { requireApiPermission, jsonError } from "@/lib/api/guards";
+import { parseModuleId } from "@/lib/api/validate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,8 +26,10 @@ export async function GET(
   const { id, module } = await params;
   const gate = await requireApiPermission("client.view");
   if ("error" in gate) return gate.error;
+  const moduleId = parseModuleId(module);
+  if (!moduleId) return jsonError("Unknown module", 404);
   const slug = await resolveSlug(id);
-  const docs = await getGuidelinesRepo().listClientGuidelines(slug, module as never);
+  const docs = await getGuidelinesRepo().listClientGuidelines(slug, moduleId);
   return NextResponse.json(docs);
 }
 
@@ -37,6 +40,8 @@ export async function POST(
   const { id, module } = await params;
   const gate = await requireApiPermission("brief.edit");
   if ("error" in gate) return gate.error;
+  const moduleId = parseModuleId(module);
+  if (!moduleId) return jsonError("Unknown module", 404);
   const slug = await resolveSlug(id);
   const contentType = req.headers.get("content-type") ?? "";
 
@@ -50,12 +55,12 @@ export async function POST(
       jsonError(e.message, 415),
     );
     if (extracted instanceof Response) return extracted;
-    const doc = await getGuidelinesRepo().saveClientGuideline(slug, module as never, file.name, extracted.text);
+    const doc = await getGuidelinesRepo().saveClientGuideline(slug, moduleId, file.name, extracted.text);
     return NextResponse.json(doc, { status: 201 });
   }
 
   const body = await req.json().catch(() => null);
   if (!body?.filename || !body?.content) return jsonError("Missing filename or content", 400);
-  const doc = await getGuidelinesRepo().saveClientGuideline(slug, module as never, body.filename, body.content);
+  const doc = await getGuidelinesRepo().saveClientGuideline(slug, moduleId, body.filename, body.content);
   return NextResponse.json(doc, { status: 201 });
 }

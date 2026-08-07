@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { useTranslations } from "next-intl";
 import type { Client, Brief } from "@/lib/schemas";
+import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
+import { GenerateButton } from "@/components/common/GenerateButton";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyObj = Record<string, any>;
@@ -20,45 +23,20 @@ const ALERT_STYLES: Record<string, string> = {
 export function FinancialsView({ client, brief, initialData }: {
   client: Client; brief: Brief | null; initialData: unknown;
 }) {
+  const t = useTranslations("modules");
   const [data, setData] = useState<AnyObj | null>(initialData as AnyObj | null);
-  const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  async function generate() {
-    setGenerating(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/clients/${client.id}/financials`, { method: "POST" });
-      if (!res.ok || !res.body) {
-        const body = await res.json().catch(() => null);
-        setError(body?.error ?? `HTTP ${res.status}`);
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx = buf.indexOf("\n\n");
-        while (idx >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2);
-          idx = buf.indexOf("\n\n");
-          if (!line.startsWith("data: ")) continue;
-          const evt = JSON.parse(line.slice(6)) as AnyObj;
-          if (evt.type === "done") setData(evt.data as AnyObj);
-          if (evt.type === "error") setError(String(evt.error));
-        }
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setGenerating(false);
-    }
-  }
+  const onEvent = useCallback((evt: SseEvent) => {
+    if (evt.type !== "done") return false;
+    setData(evt.data as AnyObj);
+    return true;
+  }, []);
+
+  const gen = useSseGeneration({ onEvent });
+  const { error } = gen;
+  const generating = gen.isRunning;
+  const generate = useCallback(() => gen.run(`/api/clients/${client.id}/financials`), [gen, client.id]);
 
   function copyAll() {
     if (!data) return;
@@ -77,32 +55,37 @@ export function FinancialsView({ client, brief, initialData }: {
       <div className="flex items-start justify-between gap-4">
         <div>
           <div className="label-caps text-secondary mb-1">{client.vertical}</div>
-          <h1 className="text-2xl font-bold">{client.name} — Financial Model</h1>
-          {brief && <p className="text-sm text-secondary mt-1">Budget: {brief.frontmatter.budget} · KPI: {brief.frontmatter.kpi}</p>}
+          <h1 className="text-2xl font-bold">{client.name} — {t("financials.title")}</h1>
+          {brief && <p className="text-sm text-secondary mt-1">{t("financials.budget")}: {brief.frontmatter.budget} · {t("financials.kpi")}: {brief.frontmatter.kpi}</p>}
         </div>
         <div className="flex gap-2">
           {data && (
             <button onClick={copyAll} className="glass-card px-3 py-2 text-sm hover:bg-glass-elevated">
-              {copied ? "✓ Copied" : "Copy JSON"}
+              {copied ? `✓ ${t("common.copied")}` : t("common.copyJson")}
             </button>
           )}
-          <button onClick={generate} disabled={generating || !brief}
-            className="bg-primary text-white font-medium px-4 py-2 rounded-md-token text-sm disabled:opacity-50 hover:opacity-90">
-            {generating ? "Generating…" : data ? "Regenerate" : "Generate Model"}
-          </button>
+          <GenerateButton
+            action="module.financials.run"
+            isRunning={generating}
+            onRun={generate}
+            onCancel={gen.cancel}
+            disabled={!brief}
+            label={data ? t("common.regenerate") : t("financials.generate")}
+            className="bg-primary text-white font-medium px-4 py-2 rounded-md-token text-sm disabled:opacity-50 hover:opacity-90"
+          />
         </div>
       </div>
 
       {!brief && (
-        <div className="glass-card p-4 text-sm text-secondary text-center">Complete onboarding first.</div>
+        <div className="glass-card p-4 text-sm text-secondary text-center">{t("common.noBrief")}</div>
       )}
       {generating && (
         <div className="glass-card p-4 flex items-center gap-3 text-sm text-secondary">
           <span className="inline-block w-4 h-4 rounded-full border-2 border-primary border-t-transparent animate-spin" />
-          Building financial model…
+          {t("financials.status")}
         </div>
       )}
-      {error && <div className="glass-card p-4 text-sm text-danger">{error}</div>}
+      {error && <div className="glass-card p-4 text-sm text-danger" role="alert">{error}</div>}
 
       {data && (
         <>

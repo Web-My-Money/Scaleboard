@@ -3,6 +3,8 @@ import { getClientRepo, ClientNotFoundError } from "@/lib/repo";
 import { getTeamRepo } from "@/lib/team";
 import { ClientSettings } from "@/components/settings/ClientSettings";
 import { GuidelinesManager } from "@/components/settings/GuidelinesManager";
+import { UsagePanel } from "@/components/settings/UsagePanel";
+import { readUsageSummary } from "@/lib/ai/usage-summary";
 
 export default async function ClientSettingsPage({
   params,
@@ -13,9 +15,16 @@ export default async function ClientSettingsPage({
   try {
     const client = await getClientRepo().getClient(slug);
     const members = await getTeamRepo().listMembers();
+    const usage = await readUsageSummary(
+      process.env.WMM_DATA_DIR ?? "./data/clients",
+      client.slug,
+    ).catch(() => null);
+
     return (
       <main className="p-6 max-w-4xl mx-auto flex flex-col gap-6">
         <ClientSettings client={client} members={members} />
+
+        {usage && <UsagePanel summary={usage} />}
 
         {/* Client-level guidelines — stack on top of app-level guidelines */}
         <section className="glass-card-elevated p-4 flex flex-col gap-3">

@@ -46,6 +46,14 @@ const AI_CONTEXT_FILE = path.join("context", "ai-context.md");
 
 export class FsClientRepo implements ClientRepo {
   private readonly paths: RepoPaths;
+  /**
+   * id/slug → slug. Resolving an id previously meant reading and parsing every
+   * `client.json` on disk, and a single generation resolves the same id five
+   * to ten times (getClient + getBrief + getCoreContext + each artifact read).
+   * Entries are immutable once written — a client's slug never changes — so
+   * the only invalidation needed is on create.
+   */
+  private slugCache = new Map<string, string>();
 
   constructor(clientsRoot: string) {
     this.paths = resolveRepoPaths(clientsRoot);
@@ -106,6 +114,7 @@ export class FsClientRepo implements ClientRepo {
     await fs.mkdir(path.join(folder, "context"), { recursive: true });
     await fs.mkdir(path.join(folder, "context", "uploads"), { recursive: true });
     await writeJsonAtomic(path.join(folder, CLIENT_FILE), client);
+    this.rememberSlug(client.id, client.slug);
     return client;
   }
 
@@ -317,21 +326,38 @@ export class FsClientRepo implements ClientRepo {
   }
 
   private async requireSlugForId(id: string): Promise<string> {
-    // ID lookup: scan client.json files for a match. Cheap at our scale (<200 clients).
+    const cached = this.slugCache.get(id);
+    if (cached) return cached;
+
+    // Fast path: the id is already the slug, so we can stat one directory
+    // instead of parsing every client.json on disk.
+    if (await exists(path.join(this.paths.clientsRoot, id, CLIENT_FILE))) {
+      const client = await this.readClientFile(id);
+      this.rememberSlug(client.id, client.slug);
+      return client.slug;
+    }
+
+    // Slow path: a UUID. Scan once and cache every client we pass on the way.
     await fs.mkdir(this.paths.clientsRoot, { recursive: true });
     const entries = await fs.readdir(this.paths.clientsRoot, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       try {
         const client = await this.readClientFile(entry.name);
-        if (client.id === id || client.slug === id) {
-          return client.slug;
-        }
+        this.rememberSlug(client.id, client.slug);
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
       }
     }
+
+    const found = this.slugCache.get(id);
+    if (found) return found;
     throw new ClientNotFoundError(id);
+  }
+
+  private rememberSlug(id: string, slug: string): void {
+    this.slugCache.set(id, slug);
+    this.slugCache.set(slug, slug);
   }
 
   private async regenerateAiContext(slug: string): Promise<void> {

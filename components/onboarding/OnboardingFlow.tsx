@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import type { Client, BriefDraft, BriefFrontmatter } from "@/lib/schemas";
+import { extractJson } from "@/lib/ai/json";
+import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
 
 type Phase = "paste" | "structuring" | "review";
 
@@ -24,6 +26,19 @@ export function OnboardingFlow({
   const [committing, setCommitting] = useState(false);
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const [uploadedFilename, setUploadedFilename] = useState<string | null>(null);
+
+  // Accumulated across deltas in a ref, not state: the parse below needs the
+  // final text synchronously, and a state update wouldn't have flushed yet.
+  const streamedRef = useRef("");
+
+  const onEvent = useCallback((evt: SseEvent) => {
+    if (evt.type !== "delta") return false;
+    streamedRef.current += String(evt.text ?? "");
+    setStreaming(streamedRef.current);
+    return true;
+  }, []);
+
+  const gen = useSseGeneration({ onEvent });
 
   async function handleFile(file: File) {
     setError(null);
@@ -54,62 +69,27 @@ export function OnboardingFlow({
     setStreaming("");
     setExtracted(null);
     setPhase("structuring");
-    try {
-      const res = await fetch(`/api/clients/${client.id}/brief/structure`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ rawPaste }),
-      });
-      if (!res.ok || !res.body) {
-        const body = await res.json().catch(() => null);
-        setError(body?.error ?? `HTTP ${res.status}`);
-        setPhase("paste");
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let fullText = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let idx = buffer.indexOf("\n\n");
-        while (idx >= 0) {
-          const evt = buffer.slice(0, idx).trim();
-          buffer = buffer.slice(idx + 2);
-          if (evt.startsWith("data: ")) {
-            try {
-              const chunk = JSON.parse(evt.slice(6));
-              if (chunk.type === "delta") {
-                fullText += chunk.text ?? "";
-                setStreaming(fullText);
-              } else if (chunk.type === "error") {
-                setError(chunk.error);
-              }
-            } catch {
-              // ignore malformed chunk
-            }
-          }
-          idx = buffer.indexOf("\n\n");
-        }
-      }
-      const jsonText = extractJson(fullText);
-      if (!jsonText) {
-        setError("Could not extract JSON from AI response");
-        return;
-      }
-      try {
-        const parsed = JSON.parse(jsonText) as Partial<BriefFrontmatter>;
-        setExtracted(parsed);
-        setPhase("review");
-      } catch (err) {
-        setError(`Invalid JSON: ${(err as Error).message}`);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+    streamedRef.current = "";
+    const outcome = await gen.run(`/api/clients/${client.id}/brief/structure`, { rawPaste });
+
+    if (outcome.cancelled) {
       setPhase("paste");
+      return;
     }
+    if (outcome.error) {
+      setError(outcome.error);
+      setPhase("paste");
+      return;
+    }
+
+    const parsed = extractJson<Partial<BriefFrontmatter>>(streamedRef.current);
+    if (!parsed) {
+      setError("Could not extract structured fields from the AI response. Try again.");
+      setPhase("paste");
+      return;
+    }
+    setExtracted(parsed);
+    setPhase("review");
   }
 
   async function commit() {
@@ -303,17 +283,4 @@ function FieldRow({
   );
 }
 
-function extractJson(text: string): string | null {
-  const start = text.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0;
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth === 0) return text.slice(start, i + 1);
-    }
-  }
-  return null;
-}
+

@@ -2,6 +2,9 @@
   "name": "scaleboard",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build:tokens": "tsx scripts/build-design-tokens.ts",
     "predev": "npm run build:tokens",
@@ -17,7 +20,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.30.0",
+    "@anthropic-ai/sdk": "^0.115.0",
     "@types/pdf-parse": "^1.1.5",
     "gray-matter": "^4.0.3",
     "mammoth": "^1.12.0",

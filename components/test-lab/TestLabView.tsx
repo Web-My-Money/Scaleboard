@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { useTranslations } from "next-intl";
 import type { Client, Brief } from "@/lib/schemas";
+import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
+import { GenerateButton } from "@/components/common/GenerateButton";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyObj = Record<string, any>;
@@ -34,11 +37,9 @@ interface Props {
 }
 
 export function TestLabView({ client, brief, angles, initialData }: Props) {
+  const t = useTranslations("modules");
   const [data, setData] = useState<AnyObj | null>(initialData as AnyObj | null);
   const [view, setView] = useState<"board" | "bullseye">("board");
-  const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   const experiments: AnyObj[] = data?.experiments ?? [];
   const grouped = {
     bullseye: experiments.filter((e) => e.zone === "bullseye"),
@@ -47,42 +48,16 @@ export function TestLabView({ client, brief, angles, initialData }: Props) {
     periphery:experiments.filter((e) => e.zone === "periphery"),
   };
 
-  async function generate() {
-    setGenerating(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/clients/${client.id}/test-lab`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      if (!res.ok || !res.body) {
-        const b = await res.json().catch(() => null);
-        setError(b?.error ?? `HTTP ${res.status}`);
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx = buf.indexOf("\n\n");
-        while (idx >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2); idx = buf.indexOf("\n\n");
-          if (!line.startsWith("data: ")) continue;
-          const evt = JSON.parse(line.slice(6)) as AnyObj;
-          if (evt.type === "done") setData(evt.data as AnyObj);
-          if (evt.type === "error") setError(String(evt.error));
-        }
-      }
-      if (data) setData((d) => d);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally { setGenerating(false); }
-  }
+  const onEvent = useCallback((evt: SseEvent) => {
+    if (evt.type !== "done") return false;
+    setData(evt.data as AnyObj);
+    return true;
+  }, []);
+
+  const gen = useSseGeneration({ onEvent });
+  const { error } = gen;
+  const generating = gen.isRunning;
+  const generate = useCallback(() => gen.run(`/api/clients/${client.id}/test-lab`), [gen, client.id]);
 
   async function updateTest(testId: string, patch: AnyObj) {
     const res = await fetch(`/api/clients/${client.id}/test-lab`, {
@@ -116,27 +91,31 @@ export function TestLabView({ client, brief, angles, initialData }: Props) {
         <div>
           <p className="label-caps mb-2">{client.vertical}</p>
           <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: "var(--color-text)" }}>
-            {client.name} — Test Lab
+            {client.name} — {t("testLab.title")}
           </h1>
           <p className="text-sm mt-1" style={{ color: "var(--color-secondary)" }}>
-            {experiments.length > 0 ? `${experiments.length} experimentos · ICE+Bullseye Framework` : "Genera 6 experimentos priorizados desde el brief y ángulos de estrategia."}
+            {experiments.length > 0 ? `${experiments.length} · ICE + Bullseye` : t("common.empty")}
           </p>
         </div>
         <div className="flex gap-2">
           {experiments.length > 0 && (
-            <button onClick={exportCSV} className="btn-ghost text-sm">Export CSV</button>
+            <button onClick={exportCSV} className="btn-ghost text-sm">{t("common.exportCsv")}</button>
           )}
-          <button onClick={generate} disabled={generating || !brief} className="btn-primary">
-            {generating ? <span className="flex items-center gap-2"><span className="spinner" />Generating…</span>
-              : data ? "Regenerate" : "Generate Tests"}
-          </button>
+          <GenerateButton
+            action="module.test-lab.run"
+            isRunning={generating}
+            onRun={generate}
+            onCancel={gen.cancel}
+            disabled={!brief}
+            label={data ? t("common.regenerate") : t("testLab.generate")}
+          />
         </div>
       </div>
 
-      {!brief && <div className="glass-card p-4 text-sm text-center" style={{ color: "var(--color-secondary)" }}>Completa el onboarding primero.</div>}
-      {angles.length === 0 && brief && <div className="glass-card p-3 text-sm" style={{ color: "var(--color-secondary)" }}>💡 Corre Strategy primero para que los ángulos se pre-carguen en los experimentos.</div>}
-      {error && <p className="text-sm" style={{ color: "var(--color-error)" }}>{error}</p>}
-      {generating && <div className="glass-card p-4 flex items-center gap-3 text-sm" style={{ color: "var(--color-secondary)" }}><span className="spinner" />Priorizando experimentos con ICE+Bullseye…</div>}
+      {!brief && <div className="glass-card p-4 text-sm text-center" style={{ color: "var(--color-secondary)" }}>{t("common.noBrief")}</div>}
+      {angles.length === 0 && brief && <div className="glass-card p-3 text-sm" style={{ color: "var(--color-secondary)" }}>💡 {t("testLab.needsStrategy")}</div>}
+      {error && <p className="text-sm" role="alert" style={{ color: "var(--color-error)" }}>{error}</p>}
+      {generating && <div className="glass-card p-4 flex items-center gap-3 text-sm" style={{ color: "var(--color-secondary)" }}><span className="spinner" />{t("testLab.status")}</div>}
 
       {experiments.length > 0 && (
         <>
@@ -147,7 +126,7 @@ export function TestLabView({ client, brief, angles, initialData }: Props) {
                 <button key={v} onClick={() => setView(v)}
                   className="module-tab"
                   style={view === v ? { background: "var(--pearl-aqua)", color: "#040404", fontWeight: 600, borderRadius: "8px", boxShadow: "var(--shadow-glow-sm)" } : {}}>
-                  {v === "board" ? "📋 Board" : "🎯 Bullseye"}
+                  {v === "board" ? `📋 ${t("testLab.board")}` : `🎯 ${t("testLab.bullseye")}`}
                 </button>
               ))}
             </div>

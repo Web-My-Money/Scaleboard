@@ -1,18 +1,21 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getClientRepo } from "@/lib/repo";
-import { getAiClient } from "@/lib/ai";
+import { artifactFilename } from "@/lib/repo/artifact-names";
 import { getGuidelinesRepo } from "@/lib/guidelines";
-import { requireApiPermission, jsonError } from "@/lib/api/guards";
+import { extractJson, ATTRACTION_MATRIX_SCHEMA } from "@/lib/ai";
+import { requireApiPermission, requireAiClient, jsonError } from "@/lib/api/guards";
+import { sseResponse } from "@/lib/api/sse";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function safeJSON(raw: string): unknown | null {
-  const m = raw.match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try { return JSON.parse(m[0]); } catch { return null; }
-}
+/** Bounded so a giant paste can't blow past the context budget or the bill. */
+const MAX_CREATIVE_CHARS = 20_000;
+
+const AnalyzeSchema = z.object({
+  creative: z.string().trim().min(1, "Paste the copy or concept to analyze"),
+});
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -24,21 +27,23 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const gate = await requireApiPermission("ai.invoke");
+  const gate = await requireApiPermission("module.attraction-matrix.run");
   if ("error" in gate) return gate.error;
-  const body = await req.json().catch(() => ({}));
-  const creative: string = body.creative ?? "";
-  if (!creative.trim()) return jsonError("'creative' field required — paste the copy or concept to analyze", 400);
+
+  const input = AnalyzeSchema.safeParse(await req.json().catch(() => ({})));
+  if (!input.success) return jsonError(input.error.issues[0]?.message ?? "Invalid input", 400);
+  const creative = input.data.creative.slice(0, MAX_CREATIVE_CHARS);
 
   const client = await getClientRepo().getClient(id);
   const brief = await getClientRepo().getBrief(id);
+
+  const aiGate = await requireAiClient();
+  if ("error" in aiGate) return aiGate.error;
+  const { ai } = aiGate;
+
   const { text: guidelinesContext } = await getGuidelinesRepo()
     .assembleGuidelinesContext(client.slug, "attraction-matrix")
     .catch(() => ({ text: "" }));
-
-  let ai;
-  try { ai = getAiClient(); }
-  catch (err) { return jsonError(err instanceof Error ? err.message : "AI error", 503); }
 
   const prompt = `Analyze this creative/copy through the Attraction Matrix (5 Han dimensions):
 
@@ -52,31 +57,26 @@ ${creative}
 
 Score each dimension 1-10. Provide a rewritten "after" version that improves all dimensions.`;
 
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream({
-    async start(controller) {
-      function send(obj: object) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+  return sseResponse(
+    async (send) => {
+      const result = await ai.generate({
+        clientId: id,
+        module: "attraction-matrix",
+        prompt,
+        guidelinesContext: guidelinesContext || undefined,
+        responseSchema: ATTRACTION_MATRIX_SCHEMA,
+        signal: req.signal,
+      });
+
+      const parsed = extractJson(result.text);
+      if (!parsed) {
+        send({ type: "error", error: "Could not parse matrix JSON" });
+        return;
       }
-      try {
-        const result = await ai.generate({
-          clientId: id, module: "attraction-matrix",
-          prompt, guidelinesContext: guidelinesContext || undefined,
-          maxTokens: 3000, temperature: 0.5,
-        });
-        const parsed = safeJSON(result.text);
-        if (!parsed) { send({ type: "error", error: "Could not parse matrix JSON" }); return; }
-        const date = new Date().toISOString().slice(0, 10);
-        const slug = creative.slice(0, 30).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-        const filename = `${date}-${slug}.json`;
-        await getClientRepo().writeArtifact(id, ["attraction-matrix", filename], parsed, z.any());
-        send({ type: "done", data: parsed, filename });
-      } catch (err) {
-        send({ type: "error", error: err instanceof Error ? err.message : String(err) });
-      } finally { controller.close(); }
+      const filename = artifactFilename({ label: creative.slice(0, 60) });
+      await getClientRepo().writeArtifact(id, ["attraction-matrix", filename], parsed, z.any());
+      send({ type: "done", data: parsed, filename, usage: result.usage });
     },
-  });
-  return new Response(stream, {
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" },
-  });
+    { signal: req.signal },
+  );
 }

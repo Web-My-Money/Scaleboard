@@ -8,6 +8,7 @@ import { getClientRepo } from "@/lib/repo";
 import { Sidebar } from "@/components/sidebar/Sidebar";
 import { AppHeader } from "@/components/topbar/AppHeader";
 import { CreateAdmin } from "@/components/first-run/CreateAdmin";
+import { PermissionsProvider } from "@/components/auth/PermissionsProvider";
 
 export const metadata: Metadata = {
   title: "Scaleboard by Web My Money",
@@ -34,13 +35,15 @@ export default async function RootLayout({
           {needsBootstrap ? (
             <CreateAdmin />
           ) : (
-            <div className="flex h-screen overflow-hidden">
-              <Sidebar initialClients={clients} />
-              <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-                <AppHeader currentUser={currentUser} />
-                <div className="flex-1 overflow-y-auto">{children}</div>
+            <PermissionsProvider user={currentUser}>
+              <div className="flex h-screen overflow-hidden">
+                <Sidebar initialClients={clients} />
+                <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+                  <AppHeader currentUser={currentUser} />
+                  <div className="flex-1 overflow-y-auto">{children}</div>
+                </div>
               </div>
-            </div>
+            </PermissionsProvider>
           )}
         </NextIntlClientProvider>
       </body>

@@ -4,8 +4,16 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import type { AppSettings as AppSettingsT, Member, Role } from "@/lib/schemas";
+import { SELECTABLE_MODELS } from "@/lib/ai/defaults";
 
 const ROLES: Role[] = ["admin", "strategist", "media_buyer", "designer", "viewer"];
+
+/** Sentinel for the "type your own model id" option. */
+const CUSTOM = "__custom__";
+
+function isPreset(model: string): boolean {
+  return SELECTABLE_MODELS.some((m) => m.id === model);
+}
 
 export function AppSettings({
   settings,
@@ -73,23 +81,59 @@ export function AppSettings({
             onChange={(e) => patchSettings({ aiProvider: e.target.value as "anthropic" | "openrouter" })}
             className="bg-glass-surface border border-glass-border rounded-md-token px-3 py-2 w-fit"
           >
-            <option value="anthropic">Anthropic (direct)</option>
             <option value="openrouter">OpenRouter (unified gateway)</option>
+            <option value="anthropic">Anthropic (direct)</option>
           </select>
           <p className="text-xs text-secondary">
-            Provider is selected at runtime via the <code className="font-mono">AI_PROVIDER</code>{" "}
-            env var. This setting is informational for v1 — restart the dev server after
-            changing <code className="font-mono">.env.local</code>.
+            Applies on the next generation — no restart needed. Requires{" "}
+            <code className="font-mono">
+              {s.aiProvider === "openrouter" ? "OPENROUTER_API_KEY" : "ANTHROPIC_API_KEY"}
+            </code>{" "}
+            in <code className="font-mono">.env.local</code>.
           </p>
         </label>
+
         <label className="flex flex-col gap-1 text-sm">
           <span className="label-caps text-secondary">{t("settings.app.defaultModel")}</span>
-          <input
-            value={s.defaultModel}
-            onChange={(e) => setS({ ...s, defaultModel: e.target.value })}
-            onBlur={() => patchSettings({ defaultModel: s.defaultModel })}
+          <select
+            value={isPreset(s.defaultModel) ? s.defaultModel : CUSTOM}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value === CUSTOM) {
+                setS({ ...s, defaultModel: s.defaultModel || "anthropic/" });
+                return;
+              }
+              setS({ ...s, defaultModel: value });
+              patchSettings({ defaultModel: value });
+            }}
             className="bg-glass-surface border border-glass-border rounded-md-token px-3 py-2 max-w-sm"
-          />
+          >
+            {SELECTABLE_MODELS.map((m) => (
+              <option key={m.id || "auto"} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+            <option value={CUSTOM}>Custom model ID…</option>
+          </select>
+
+          {!isPreset(s.defaultModel) && (
+            <input
+              value={s.defaultModel}
+              onChange={(e) => setS({ ...s, defaultModel: e.target.value })}
+              onBlur={() => patchSettings({ defaultModel: s.defaultModel.trim() })}
+              placeholder="anthropic/claude-opus-5"
+              spellCheck={false}
+              className="bg-glass-surface border border-glass-border rounded-md-token px-3 py-2 max-w-sm font-mono text-xs mt-1"
+            />
+          )}
+
+          <p className="text-xs text-secondary">
+            {s.defaultModel
+              ? "Overrides the per-module defaults for every generation."
+              : "Each module uses its tuned default — Opus for strategy and financials, Sonnet elsewhere."}
+            {s.aiProvider === "openrouter" &&
+              " Unknown OpenRouter slugs are rejected with a list of valid ones."}
+          </p>
         </label>
         <div className="text-sm">
           <div className="label-caps text-secondary mb-1">{t("settings.app.dataFolder")}</div>

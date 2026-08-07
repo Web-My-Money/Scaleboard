@@ -3,7 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { TeamFileSchema, InviteInputSchema, MemberSchema } from "@/lib/schemas";
 import type { Member, InviteInput, TeamFile } from "@/lib/schemas";
-import { writeJsonAtomic } from "@/lib/repo/atomic-write";
+import { writeJsonAtomic, withFileLock } from "@/lib/repo/atomic-write";
 import { exists } from "@/lib/repo/paths";
 import type { TeamRepo } from "./TeamRepo";
 
@@ -26,6 +26,7 @@ export class FsTeamRepo implements TeamRepo {
 
   async inviteMember(input: InviteInput): Promise<Member> {
     const parsed = InviteInputSchema.parse(input);
+    return withFileLock(this.file, async () => {
     const t = await this.read();
     if (t.members.some((m) => m.email.toLowerCase() === parsed.email.toLowerCase())) {
       throw new Error(`Member with email ${parsed.email} already exists`);
@@ -42,12 +43,14 @@ export class FsTeamRepo implements TeamRepo {
     if (!t.activeUserId) t.activeUserId = member.id;
     await this.write(t);
     return member;
+    });
   }
 
   async updateMember(
     id: string,
     patch: Partial<Omit<Member, "id" | "createdAt">>,
   ): Promise<Member> {
+    return withFileLock(this.file, async () => {
     const t = await this.read();
     const idx = t.members.findIndex((m) => m.id === id);
     if (idx < 0) throw new Error(`Member ${id} not found`);
@@ -56,15 +59,18 @@ export class FsTeamRepo implements TeamRepo {
     t.members[idx] = merged;
     await this.write(t);
     return merged;
+    });
   }
 
   async removeMember(id: string): Promise<void> {
+    return withFileLock(this.file, async () => {
     const t = await this.read();
     t.members = t.members.filter((m) => m.id !== id);
     if (t.activeUserId === id) {
       t.activeUserId = t.members[0]?.id ?? null;
     }
     await this.write(t);
+    });
   }
 
   async getActiveUserId(): Promise<string | null> {
@@ -73,12 +79,14 @@ export class FsTeamRepo implements TeamRepo {
   }
 
   async setActiveUserId(id: string | null): Promise<void> {
+    return withFileLock(this.file, async () => {
     const t = await this.read();
     if (id !== null && !t.members.some((m) => m.id === id)) {
       throw new Error(`Cannot set active user to unknown id ${id}`);
     }
     t.activeUserId = id;
     await this.write(t);
+    });
   }
 
   private async read(): Promise<TeamFile> {
