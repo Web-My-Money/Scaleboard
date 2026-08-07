@@ -31,6 +31,12 @@ export interface UsageInfo {
   cacheReadTokens: number;
   /** Tokens written to the cache at ~125% of input price. */
   cacheCreationTokens: number;
+  /**
+   * Actual USD charged, when the provider reports it (OpenRouter does).
+   * Null on the direct Anthropic path, where cost is estimated from list
+   * prices instead.
+   */
+  costUsd?: number | null;
 }
 
 export interface GenerateResult {
@@ -57,4 +63,5 @@ export const EMPTY_USAGE: UsageInfo = {
   outputTokens: 0,
   cacheReadTokens: 0,
   cacheCreationTokens: 0,
+  costUsd: null,
 };

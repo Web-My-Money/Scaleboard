@@ -303,6 +303,8 @@ function readUsage(usage: OpenRouterUsage | undefined): UsageInfo {
     outputTokens: usage?.completion_tokens ?? 0,
     cacheReadTokens: cached,
     cacheCreationTokens: 0,
+    // OpenRouter bills us directly, so its figure beats any estimate.
+    costUsd: typeof usage?.cost === "number" ? usage.cost : null,
   };
 }
 
