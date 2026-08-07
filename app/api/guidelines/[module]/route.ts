@@ -7,6 +7,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getGuidelinesRepo } from "@/lib/guidelines";
 import { extractFromBuffer } from "@/lib/extract/extract-text";
 import { requireApiPermission, jsonError } from "@/lib/api/guards";
+import { parseModuleId } from "@/lib/api/validate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,7 +20,9 @@ export async function GET(
   const { module } = await params;
   const gate = await requireApiPermission("client.view");
   if ("error" in gate) return gate.error;
-  const docs = await getGuidelinesRepo().listAppGuidelines(module as never);
+  const moduleId = parseModuleId(module);
+  if (!moduleId) return jsonError("Unknown module", 404);
+  const docs = await getGuidelinesRepo().listAppGuidelines(moduleId);
   return NextResponse.json(docs);
 }
 
@@ -30,6 +33,8 @@ export async function POST(
   const { module } = await params;
   const gate = await requireApiPermission("settings.app");
   if ("error" in gate) return gate.error;
+  const moduleId = parseModuleId(module);
+  if (!moduleId) return jsonError("Unknown module", 404);
 
   const contentType = req.headers.get("content-type") ?? "";
 
@@ -45,7 +50,7 @@ export async function POST(
     );
     if (extracted instanceof Response) return extracted;
     const doc = await getGuidelinesRepo().saveAppGuideline(
-      module as never,
+      moduleId,
       file.name,
       extracted.text,
     );
@@ -55,6 +60,6 @@ export async function POST(
   // JSON upload (already-markdown text, e.g. pasted)
   const body = await req.json().catch(() => null);
   if (!body?.filename || !body?.content) return jsonError("Missing filename or content", 400);
-  const doc = await getGuidelinesRepo().saveAppGuideline(module as never, body.filename, body.content);
+  const doc = await getGuidelinesRepo().saveAppGuideline(moduleId, body.filename, body.content);
   return NextResponse.json(doc, { status: 201 });
 }

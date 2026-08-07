@@ -1,7 +1,9 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useCallback, useState } from "react";
 import type { Client, Brief } from "@/lib/schemas";
+import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
+import { GenerateButton } from "@/components/common/GenerateButton";
 
 const FUNNEL_COLOR: Record<string, string> = { TOF: "text-primary", MOF: "text-warning", BOF: "text-success" };
 const RISK_COLOR: Record<string, string> = { LOW: "text-success", MED: "text-warning", HIGH: "text-danger" };
@@ -28,77 +30,55 @@ interface Props {
 type Phase = "idle" | "generating" | "done" | "error";
 
 export function StrategyView({ client, brief, initialAngles, initialHooks, initialChannels, initialLp, initialJourney }: Props) {
-  const [phase, setPhase] = useState<Phase>(initialAngles ? "done" : "idle");
-  const [status, setStatus] = useState("");
   const [angles, setAngles] = useState<AnyObj[]>(initialAngles ?? []);
   const [hooks, setHooks] = useState<AnyObj[]>(initialHooks ?? []);
   const [channels, setChannels] = useState<unknown>(initialChannels);
   const [lp, setLp] = useState<unknown>(initialLp);
   const [journey, setJourney] = useState<unknown>(initialJourney);
-  const [error, setError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<"angles" | "hooks" | "channels" | "lp" | "journey">("angles");
   const [copied, setCopied] = useState(false);
 
-  const generate = useCallback(async () => {
-    setPhase("generating");
-    setError(null);
+  const onStart = useCallback(() => {
     setAngles([]); setHooks([]); setChannels(null); setLp(null); setJourney(null);
+    setWarnings([]);
+  }, []);
 
-    let gotData = false;
-    try {
-      const res = await fetch(`/api/clients/${client.id}/strategy`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ includeJourney: true }),
-      });
-      if (!res.ok || !res.body) {
-        const body = await res.json().catch(() => null);
-        setError(body?.error ?? `HTTP ${res.status}`);
-        setPhase("error");
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx = buf.indexOf("\n\n");
-        while (idx >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2);
-          idx = buf.indexOf("\n\n");
-          if (!line.startsWith("data: ")) continue;
-          try {
-            const evt = JSON.parse(line.slice(6)) as AnyObj;
-            if (evt.type === "phase") setStatus(String(evt.label ?? ""));
-            if (evt.type === "block" && evt.block === "core") {
-              const a = Array.isArray(evt.data?.angles) ? evt.data.angles : [];
-              setAngles(a);
-              if (a.length > 0) gotData = true;
-            }
-            if (evt.type === "block" && evt.block === "tactics") {
-              setHooks(Array.isArray(evt.data?.hooks) ? evt.data.hooks : []);
-              setChannels(evt.data?.channels ?? null);
-              setLp(evt.data?.lp ?? null);
-              // ✅ Show results immediately when tactics arrive — don't wait for journey
-              gotData = true;
-              setPhase("done");
-            }
-            if (evt.type === "block" && evt.block === "journey") setJourney(evt.data);
-            if (evt.type === "done") setPhase("done");
-            if (evt.type === "error") { setError(String(evt.error)); setPhase("error"); }
-          } catch { /* skip malformed chunk */ }
-        }
-      }
-      // ✅ Fallback: stream closed without explicit done — show whatever arrived
-      if (gotData) setPhase("done");
-    } catch (err) {
-      if (gotData) setPhase("done"); // keep showing results even if stream broke
-      else { setError(err instanceof Error ? err.message : String(err)); setPhase("error"); }
+  const onEvent = useCallback((evt: SseEvent) => {
+    const data = evt.data as AnyObj | undefined;
+
+    if (evt.type === "warning") {
+      // One block failed; the others are still worth showing.
+      setWarnings((w) => [...w, `${evt.block}: ${evt.error}`]);
+      return false;
     }
-  }, [client.id]);
+    if (evt.type !== "block") return false;
+
+    if (evt.block === "core") {
+      const a = Array.isArray(data?.angles) ? data.angles : [];
+      setAngles(a);
+      return a.length > 0;
+    }
+    if (evt.block === "tactics") {
+      setHooks(Array.isArray(data?.hooks) ? data.hooks : []);
+      setChannels(data?.channels ?? null);
+      setLp(data?.lp ?? null);
+      return true;
+    }
+    if (evt.block === "journey") {
+      setJourney(data);
+      return true;
+    }
+    return false;
+  }, []);
+
+  const gen = useSseGeneration({ onEvent, onStart });
+  const { phase, status, error } = gen;
+
+  const generate = useCallback(
+    () => gen.run(`/api/clients/${client.id}/strategy`, { includeJourney: true }),
+    [gen, client.id],
+  );
 
   function copyAll() {
     const text = JSON.stringify({ angles, hooks, channels, lp, journey }, null, 2);
@@ -135,13 +115,15 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
               {copied ? "✓ Copied" : "Copy JSON"}
             </button>
           )}
-          <button
-            onClick={generate}
-            disabled={phase === "generating" || !brief}
+          <GenerateButton
+            action="module.strategy.run"
+            isRunning={gen.isRunning}
+            onRun={generate}
+            onCancel={gen.cancel}
+            disabled={!brief}
+            label={hasPack ? "Regenerate" : "Generate Strategy"}
             className="bg-primary text-white font-medium px-4 py-2 rounded-md-token text-sm disabled:opacity-50 hover:opacity-90"
-          >
-            {phase === "generating" ? "Generating…" : hasPack ? "Regenerate" : "Generate Strategy"}
-          </button>
+          />
         </div>
       </div>
 
@@ -159,7 +141,18 @@ export function StrategyView({ client, brief, initialAngles, initialHooks, initi
       )}
 
       {error && (
-        <div className="glass-card p-4 text-sm text-danger">{error}</div>
+        <div className="glass-card p-4 text-sm text-danger" role="alert">{error}</div>
+      )}
+
+      {warnings.length > 0 && (
+        <div className="glass-card p-4 text-sm text-warning" role="status">
+          <div className="font-medium mb-1">Some blocks did not complete</div>
+          <ul className="list-disc pl-5 space-y-0.5">
+            {warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {hasPack && (

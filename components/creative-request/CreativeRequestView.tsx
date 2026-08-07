@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Client, Brief } from "@/lib/schemas";
+import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
+import { GenerateButton } from "@/components/common/GenerateButton";
 import type { ArtifactRef } from "@/lib/repo";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -57,57 +59,39 @@ export function CreativeRequestView({ client, brief, angles, savedList }: Props)
   const [numStatics, setNumStatics] = useState(3);
   const [numVideos, setNumVideos] = useState(2);
   const [numCarousels, setNumCarousels] = useState(0);
-  const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState<AnyObj | null>(null);
   const [savedFilename, setSavedFilename] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"form" | "result" | "history">("form");
   const [copiedBlock, setCopiedBlock] = useState<string | null>(null);
 
-  async function generate() {
-    setGenerating(true);
-    setError(null);
-    setResult(null);
-    try {
-      const res = await fetch(`/api/clients/${client.id}/creative-requests`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ angleId: selectedAngleId, platform, objective, funnelStage, notes, numStatics, numVideos, numCarousels }),
-      });
-      if (!res.ok || !res.body) {
-        const body = await res.json().catch(() => null);
-        setError(body?.error ?? `HTTP ${res.status}`);
-        setGenerating(false);
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx = buf.indexOf("\n\n");
-        while (idx >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2);
-          idx = buf.indexOf("\n\n");
-          if (!line.startsWith("data: ")) continue;
-          const evt = JSON.parse(line.slice(6)) as AnyObj;
-          if (evt.type === "done") {
-            setResult(evt.data);
-            setSavedFilename(evt.filename ?? null);
-            setViewMode("result");
-          }
-          if (evt.type === "error") setError(String(evt.error));
-        }
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setGenerating(false);
-    }
-  }
+  const onStart = useCallback(() => setResult(null), []);
+  const onEvent = useCallback((evt: SseEvent) => {
+    if (evt.type !== "done") return false;
+    setResult(evt.data as AnyObj);
+    setSavedFilename((evt.filename as string) ?? null);
+    setViewMode("result");
+    return true;
+  }, []);
+
+  const gen = useSseGeneration({ onEvent, onStart });
+  const { error } = gen;
+  const generating = gen.isRunning;
+
+  const totalRequested = numStatics + numVideos + numCarousels;
+  const generate = useCallback(
+    () =>
+      gen.run(`/api/clients/${client.id}/creative-requests`, {
+        angleId: selectedAngleId,
+        platform,
+        objective,
+        funnelStage,
+        notes,
+        numStatics,
+        numVideos,
+        numCarousels,
+      }),
+    [gen, client.id, selectedAngleId, platform, objective, funnelStage, notes, numStatics, numVideos, numCarousels],
+  );
 
   function copyBlock(label: string, text: string) {
     navigator.clipboard.writeText(text);
@@ -227,20 +211,23 @@ export function CreativeRequestView({ client, brief, angles, savedList }: Props)
             />
           </label>
 
-          {error && <p className="text-sm text-danger">{error}</p>}
+          {error && <p className="text-sm text-danger" role="alert">{error}</p>}
+          {totalRequested === 0 && (
+            <p className="text-sm" style={{ color: "var(--color-secondary)" }}>
+              Pick at least one static, video, or carousel.
+            </p>
+          )}
 
-          <button
-            onClick={generate}
-            disabled={generating || numStatics + numVideos + numCarousels === 0}
+          <GenerateButton
+            action="module.creative-request.edit"
+            isRunning={generating}
+            onRun={generate}
+            onCancel={gen.cancel}
+            disabled={totalRequested === 0}
+            label="Generate Creative Request"
+            runningLabel="Generating creative request…"
             className="bg-primary text-white font-semibold rounded-md-token py-2.5 disabled:opacity-50 hover:opacity-90"
-          >
-            {generating ? (
-              <span className="flex items-center justify-center gap-2">
-                <span className="inline-block w-4 h-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                Generating creative request…
-              </span>
-            ) : "Generate Creative Request"}
-          </button>
+          />
         </div>
       )}
 

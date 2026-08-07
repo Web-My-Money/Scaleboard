@@ -2,44 +2,78 @@ import type { AiClient } from "./AiClient";
 import { AnthropicAiClient } from "./AnthropicAiClient";
 import { OpenRouterAiClient } from "./OpenRouterAiClient";
 import { getClientRepo } from "@/lib/repo";
+import { readAppSettings } from "@/lib/i18n/app-settings-store";
 
 export * from "./AiClient";
 export * from "./defaults";
-export { AnthropicAiClient } from "./AnthropicAiClient";
+export * from "./response-schemas";
+export { extractJson } from "./json";
+export { AnthropicAiClient, describeError } from "./AnthropicAiClient";
 export { OpenRouterAiClient, toOpenRouterModel } from "./OpenRouterAiClient";
 
-let cached: AiClient | null = null;
+/** Raised when the AI provider is misconfigured — surfaced to callers as a 503. */
+export class AiConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AiConfigError";
+  }
+}
 
-export function getAiClient(): AiClient {
-  if (cached) return cached;
-  const provider = process.env.AI_PROVIDER ?? "anthropic";
+let cached: { key: string; client: AiClient } | null = null;
+
+/**
+ * Builds the provider client from app settings, falling back to env vars.
+ *
+ * Settings win over env so the Settings screen actually does something — the
+ * previous version read env only, which made `aiProvider` and `defaultModel`
+ * dead config. The cache is keyed on the resolved config so a settings change
+ * takes effect on the next request instead of requiring a restart.
+ */
+export async function getAiClient(): Promise<AiClient> {
+  const settings = await readAppSettings().catch(() => null);
+
+  const provider = settings?.aiProvider ?? process.env.AI_PROVIDER ?? "openrouter";
+  const globalDefaultModel = settings?.defaultModel?.trim() || undefined;
   const clientsRoot = process.env.WMM_DATA_DIR ?? "./data/clients";
 
-  if (provider === "openrouter") {
-    const apiKey = process.env.OPENROUTER_API_KEY;
-    if (!apiKey) {
-      throw new Error("OPENROUTER_API_KEY is required. Add it to .env.local.");
-    }
-    cached = new OpenRouterAiClient({
-      repo: getClientRepo(),
-      apiKey,
-      clientsRoot,
-      referer: process.env.OPENROUTER_REFERER ?? "http://localhost:3000",
-      title: process.env.OPENROUTER_TITLE ?? "Scaleboard by Web My Money",
-    });
-    return cached;
-  }
+  const key = `${provider}:${globalDefaultModel ?? "auto"}:${clientsRoot}`;
+  if (cached?.key === key) return cached.client;
 
+  const client =
+    provider === "openrouter"
+      ? buildOpenRouter(clientsRoot, globalDefaultModel)
+      : buildAnthropic(clientsRoot, globalDefaultModel);
+
+  cached = { key, client };
+  return client;
+}
+
+function buildAnthropic(clientsRoot: string, globalDefaultModel?: string): AiClient {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
-    throw new Error("ANTHROPIC_API_KEY is required. Add it to .env.local.");
+    throw new AiConfigError("ANTHROPIC_API_KEY is required. Add it to .env.local.");
   }
-  cached = new AnthropicAiClient({
+  return new AnthropicAiClient({
     repo: getClientRepo(),
     apiKey,
     clientsRoot,
+    globalDefaultModel,
   });
-  return cached;
+}
+
+function buildOpenRouter(clientsRoot: string, globalDefaultModel?: string): AiClient {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    throw new AiConfigError("OPENROUTER_API_KEY is required. Add it to .env.local.");
+  }
+  return new OpenRouterAiClient({
+    repo: getClientRepo(),
+    apiKey,
+    clientsRoot,
+    globalDefaultModel,
+    referer: process.env.OPENROUTER_REFERER ?? "http://localhost:3000",
+    title: process.env.OPENROUTER_TITLE ?? "Scaleboard by Web My Money",
+  });
 }
 
 /** For tests only. */

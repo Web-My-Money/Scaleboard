@@ -1,38 +1,31 @@
 /**
- * GET  /api/clients/:id/creative-requests         — list saved requests
- * POST /api/clients/:id/creative-requests/generate — generate new request
+ * GET  /api/clients/:id/creative-requests — list saved requests
+ * POST /api/clients/:id/creative-requests — generate a new one (SSE)
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getClientRepo } from "@/lib/repo";
-import { getAiClient } from "@/lib/ai";
+import { artifactFilename } from "@/lib/repo/artifact-names";
 import { getGuidelinesRepo } from "@/lib/guidelines";
-import { requireApiPermission, jsonError } from "@/lib/api/guards";
+import { extractJson, CREATIVE_REQUEST_SCHEMA } from "@/lib/ai";
+import { requireApiPermission, requireAiClient, jsonError } from "@/lib/api/guards";
+import { sseResponse } from "@/lib/api/sse";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function safeJSON(raw: string): unknown | null {
-  const m = raw.match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try { return JSON.parse(m[0]); } catch { return null; }
-}
-
 const GenerateSchema = z.object({
   angleId: z.union([z.string(), z.number()]).optional(),
-  platform: z.string().default("Meta"),
-  objective: z.string().default("Leads"),
-  funnelStage: z.string().default("Cold"),
-  numStatics:   z.number().int().min(0).max(8).default(3),
-  numVideos:    z.number().int().min(0).max(6).default(2),
+  platform: z.string().max(60).default("Meta"),
+  objective: z.string().max(60).default("Leads"),
+  funnelStage: z.string().max(60).default("Cold"),
+  numStatics: z.number().int().min(0).max(8).default(3),
+  numVideos: z.number().int().min(0).max(6).default(2),
   numCarousels: z.number().int().min(0).max(4).default(0),
-  notes: z.string().optional(),
+  notes: z.string().max(4_000).optional(),
 });
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const gate = await requireApiPermission("client.view");
   if ("error" in gate) return gate.error;
@@ -40,49 +33,80 @@ export async function GET(
   return NextResponse.json(artifacts);
 }
 
-export async function POST(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const gate = await requireApiPermission("ai.invoke");
+  const gate = await requireApiPermission("module.creative-request.edit");
   if ("error" in gate) return gate.error;
 
-  const body = await req.json().catch(() => ({}));
-  const input = GenerateSchema.safeParse(body);
+  const input = GenerateSchema.safeParse(await req.json().catch(() => ({})));
   if (!input.success) return jsonError(input.error.message, 400);
+  const opts = input.data;
 
-  const client = await getClientRepo().getClient(id);
-  const brief = await getClientRepo().getBrief(id);
+  if (opts.numStatics + opts.numVideos + opts.numCarousels === 0) {
+    return jsonError("Request at least one static, video, or carousel", 400);
+  }
+
+  const repo = getClientRepo();
+  const client = await repo.getClient(id);
+  const brief = await repo.getBrief(id);
   if (!brief) return jsonError("Brief not committed yet", 400);
 
-  // Load angles + hooks from densification pack
-  const angles = await getClientRepo().readArtifact(id, ["densification-pack", "angles.json"], z.array(z.any())).catch(() => null);
-  const hooks = await getClientRepo().readArtifact(id, ["densification-pack", "hooks.json"], z.array(z.any())).catch(() => null);
+  const aiGate = await requireAiClient();
+  if ("error" in aiGate) return aiGate.error;
+  const { ai } = aiGate;
 
-  const selectedAngle = angles?.find((a: Record<string, unknown>) =>
-    input.data.angleId ? String(a.id) === String(input.data.angleId) || String(a.id) === String(input.data.angleId) : true
-  ) ?? angles?.[0];
+  const [angles, hooks] = await Promise.all([
+    repo
+      .readArtifact(id, ["densification-pack", "angles.json"], z.array(z.any()))
+      .catch(() => null),
+    repo.readArtifact(id, ["densification-pack", "hooks.json"], z.array(z.any())).catch(() => null),
+  ]);
 
-  const selectedHooks = hooks?.filter((h: Record<string, unknown>) =>
-    selectedAngle ? String(h.angleId) === String(selectedAngle?.id) : true
-  ) ?? [];
+  // Angles carry both our stable UUID and the model's original numeric id;
+  // match on either so a hook generated in the same run still resolves.
+  const wanted = opts.angleId !== undefined ? String(opts.angleId) : null;
+  const selectedAngle =
+    (wanted
+      ? angles?.find(
+          (a: Record<string, unknown>) =>
+            String(a.id) === wanted || String(a.modelId ?? "") === wanted,
+        )
+      : undefined) ?? angles?.[0];
+
+  const selectedHooks = selectedAngle
+    ? (hooks ?? []).filter(
+        (h: Record<string, unknown>) =>
+          String(h.angleId) === String(selectedAngle.modelId ?? selectedAngle.id),
+      )
+    : (hooks ?? []);
 
   const { text: guidelinesContext } = await getGuidelinesRepo()
     .assembleGuidelinesContext(client.slug, "creative-request")
     .catch(() => ({ text: "" }));
 
-  let ai;
-  try { ai = getAiClient(); }
-  catch (err) { return jsonError(err instanceof Error ? err.message : "AI error", 503); }
+  const angleBlock = selectedAngle
+    ? `Selected Angle:
+- Name: ${selectedAngle.title ?? selectedAngle.name ?? ""}
+- Belief attacked: ${selectedAngle.beliefAttacked ?? selectedAngle.belief ?? ""}
+- Counter belief: ${selectedAngle.counterBelief ?? selectedAngle.counter ?? ""}
+- Emotion: ${selectedAngle.emotionalDriver ?? selectedAngle.emotion ?? ""}
+- Proposition: ${selectedAngle.proposition ?? ""}`
+    : "No angle selected — choose the strongest angle from the brief.";
+
+  const hookBlock = selectedHooks.length
+    ? `Top hooks for this angle:\n${selectedHooks
+        .slice(0, 5)
+        .map((h: Record<string, unknown>, i: number) => `${i + 1}. [${h.pattern}] ${h.text}`)
+        .join("\n")}`
+    : "";
 
   const prompt = `Generate a complete WMM Creative Request for:
 
 Client: ${client.name}
 Vertical: ${client.vertical}
-Platform: ${input.data.platform}
-Objective: ${input.data.objective}
-Funnel Stage: ${input.data.funnelStage}
+Platform: ${opts.platform}
+Objective: ${opts.objective}
+Funnel Stage: ${opts.funnelStage}
 
 Brief summary:
 - Offer: ${brief.frontmatter.offer}
@@ -90,70 +114,41 @@ Brief summary:
 - USP: ${brief.frontmatter.usp}
 - KPI: ${brief.frontmatter.kpi}
 
-${selectedAngle ? `Selected Angle:
-- Name: ${selectedAngle.name ?? selectedAngle.title}
-- Belief attacked: ${selectedAngle.belief ?? selectedAngle.beliefAttacked}
-- Counter belief: ${selectedAngle.counter ?? selectedAngle.counterBelief}
-- Emotion: ${selectedAngle.emotion ?? selectedAngle.emotionalDriver}
-- Proposition: ${selectedAngle.proposition}` : "No angle selected — choose the strongest angle from the brief."}
+${angleBlock}
 
-${selectedHooks.length ? `Top hooks for this angle:\n${selectedHooks.slice(0, 5).map((h: Record<string, unknown>, i: number) => `${i + 1}. [${h.pattern}] ${h.text}`).join("\n")}` : ""}
+${hookBlock}
 
-${input.data.notes ? `Additional notes: ${input.data.notes}` : ""}
+${opts.notes ? `Additional notes: ${opts.notes}` : ""}
 
 QUANTITIES REQUIRED (generate exactly this many — no more, no less):
-- Static angles: ${input.data.numStatics} ${input.data.numStatics === 0 ? "(skip — do not generate any)" : ""}
-- Video angles: ${input.data.numVideos} ${input.data.numVideos === 0 ? "(skip — do not generate any)" : ""}
-- Carousel angles: ${input.data.numCarousels} ${input.data.numCarousels === 0 ? "(skip — do not generate any)" : ""}
+- Static angles: ${opts.numStatics}${opts.numStatics === 0 ? " (return an empty array)" : ""}
+- Video angles: ${opts.numVideos}${opts.numVideos === 0 ? " (return an empty array)" : ""}
+- Carousel angles: ${opts.numCarousels}${opts.numCarousels === 0 ? " (return an empty array)" : ""}
 
 Follow the WMM Creative Request SOP from the guidelines exactly.
 Every requested creative type must be fully populated with complete copy.`;
 
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream({
-    async start(controller) {
-      function send(obj: object) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+  return sseResponse(
+    async (send) => {
+      const result = await ai.generate({
+        clientId: id,
+        module: "creative-request",
+        prompt,
+        guidelinesContext: guidelinesContext || undefined,
+        responseSchema: CREATIVE_REQUEST_SCHEMA,
+        signal: req.signal,
+      });
+
+      const parsed = extractJson(result.text);
+      if (!parsed) {
+        send({ type: "error", error: "Could not parse creative request JSON" });
+        return;
       }
-      try {
-        const result = await ai.generate({
-          clientId: id,
-          module: "creative-request",
-          prompt,
-          guidelinesContext: guidelinesContext || undefined,
-          maxTokens: 8000,
-          temperature: 0.6,
-        });
 
-        const parsed = safeJSON(result.text);
-        if (!parsed) {
-          send({ type: "error", error: "Could not parse creative request JSON" });
-          return;
-        }
-
-        // Save with datestamp
-        const date = new Date().toISOString().slice(0, 10);
-        const slug = (client.name + "-" + input.data.platform)
-          .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-        const filename = `${date}-${slug}.json`;
-
-        await getClientRepo().writeArtifact(
-          id,
-          ["creative-requests", filename],
-          parsed,
-          z.any(),
-        );
-
-        send({ type: "done", data: parsed, filename });
-      } catch (err) {
-        send({ type: "error", error: err instanceof Error ? err.message : String(err) });
-      } finally {
-        controller.close();
-      }
+      const filename = artifactFilename({ label: `${client.name}-${opts.platform}` });
+      await repo.writeArtifact(id, ["creative-requests", filename], parsed, z.any());
+      send({ type: "done", data: parsed, filename, usage: result.usage });
     },
-  });
-
-  return new Response(stream, {
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" },
-  });
+    { signal: req.signal },
+  );
 }

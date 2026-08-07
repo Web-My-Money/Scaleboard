@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
 import { getClientRepo } from "@/lib/repo";
 import { requireApiPermission, jsonError } from "@/lib/api/guards";
-import { z } from "zod";
+import { isSafeSegment } from "@/lib/api/validate";
 
 export async function GET(
   _req: NextRequest,
@@ -12,6 +13,10 @@ export async function GET(
   if ("error" in gate) return gate.error;
 
   const safeFilename = filename.endsWith(".json") ? filename : `${filename}.json`;
+  // This value is joined onto a filesystem path — reject anything that isn't a
+  // plain filename rather than trusting URL normalisation to strip traversal.
+  if (!isSafeSegment(safeFilename)) return jsonError("Invalid filename", 400);
+
   const data = await getClientRepo()
     .readArtifact(id, ["creative-requests", safeFilename], z.any())
     .catch(() => null);

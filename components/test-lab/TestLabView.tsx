@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Client, Brief } from "@/lib/schemas";
+import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
+import { GenerateButton } from "@/components/common/GenerateButton";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyObj = Record<string, any>;
@@ -36,9 +38,6 @@ interface Props {
 export function TestLabView({ client, brief, angles, initialData }: Props) {
   const [data, setData] = useState<AnyObj | null>(initialData as AnyObj | null);
   const [view, setView] = useState<"board" | "bullseye">("board");
-  const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   const experiments: AnyObj[] = data?.experiments ?? [];
   const grouped = {
     bullseye: experiments.filter((e) => e.zone === "bullseye"),
@@ -47,42 +46,16 @@ export function TestLabView({ client, brief, angles, initialData }: Props) {
     periphery:experiments.filter((e) => e.zone === "periphery"),
   };
 
-  async function generate() {
-    setGenerating(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/clients/${client.id}/test-lab`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      if (!res.ok || !res.body) {
-        const b = await res.json().catch(() => null);
-        setError(b?.error ?? `HTTP ${res.status}`);
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx = buf.indexOf("\n\n");
-        while (idx >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2); idx = buf.indexOf("\n\n");
-          if (!line.startsWith("data: ")) continue;
-          const evt = JSON.parse(line.slice(6)) as AnyObj;
-          if (evt.type === "done") setData(evt.data as AnyObj);
-          if (evt.type === "error") setError(String(evt.error));
-        }
-      }
-      if (data) setData((d) => d);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally { setGenerating(false); }
-  }
+  const onEvent = useCallback((evt: SseEvent) => {
+    if (evt.type !== "done") return false;
+    setData(evt.data as AnyObj);
+    return true;
+  }, []);
+
+  const gen = useSseGeneration({ onEvent });
+  const { error } = gen;
+  const generating = gen.isRunning;
+  const generate = useCallback(() => gen.run(`/api/clients/${client.id}/test-lab`), [gen, client.id]);
 
   async function updateTest(testId: string, patch: AnyObj) {
     const res = await fetch(`/api/clients/${client.id}/test-lab`, {
@@ -126,16 +99,20 @@ export function TestLabView({ client, brief, angles, initialData }: Props) {
           {experiments.length > 0 && (
             <button onClick={exportCSV} className="btn-ghost text-sm">Export CSV</button>
           )}
-          <button onClick={generate} disabled={generating || !brief} className="btn-primary">
-            {generating ? <span className="flex items-center gap-2"><span className="spinner" />Generating…</span>
-              : data ? "Regenerate" : "Generate Tests"}
-          </button>
+          <GenerateButton
+            action="module.test-lab.run"
+            isRunning={generating}
+            onRun={generate}
+            onCancel={gen.cancel}
+            disabled={!brief}
+            label={data ? "Regenerate" : "Generate Tests"}
+          />
         </div>
       </div>
 
       {!brief && <div className="glass-card p-4 text-sm text-center" style={{ color: "var(--color-secondary)" }}>Completa el onboarding primero.</div>}
       {angles.length === 0 && brief && <div className="glass-card p-3 text-sm" style={{ color: "var(--color-secondary)" }}>💡 Corre Strategy primero para que los ángulos se pre-carguen en los experimentos.</div>}
-      {error && <p className="text-sm" style={{ color: "var(--color-error)" }}>{error}</p>}
+      {error && <p className="text-sm" role="alert" style={{ color: "var(--color-error)" }}>{error}</p>}
       {generating && <div className="glass-card p-4 flex items-center gap-3 text-sm" style={{ color: "var(--color-secondary)" }}><span className="spinner" />Priorizando experimentos con ICE+Bullseye…</div>}
 
       {experiments.length > 0 && (

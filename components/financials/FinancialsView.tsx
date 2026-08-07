@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Client, Brief } from "@/lib/schemas";
+import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
+import { GenerateButton } from "@/components/common/GenerateButton";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyObj = Record<string, any>;
@@ -21,44 +23,18 @@ export function FinancialsView({ client, brief, initialData }: {
   client: Client; brief: Brief | null; initialData: unknown;
 }) {
   const [data, setData] = useState<AnyObj | null>(initialData as AnyObj | null);
-  const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  async function generate() {
-    setGenerating(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/clients/${client.id}/financials`, { method: "POST" });
-      if (!res.ok || !res.body) {
-        const body = await res.json().catch(() => null);
-        setError(body?.error ?? `HTTP ${res.status}`);
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx = buf.indexOf("\n\n");
-        while (idx >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2);
-          idx = buf.indexOf("\n\n");
-          if (!line.startsWith("data: ")) continue;
-          const evt = JSON.parse(line.slice(6)) as AnyObj;
-          if (evt.type === "done") setData(evt.data as AnyObj);
-          if (evt.type === "error") setError(String(evt.error));
-        }
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setGenerating(false);
-    }
-  }
+  const onEvent = useCallback((evt: SseEvent) => {
+    if (evt.type !== "done") return false;
+    setData(evt.data as AnyObj);
+    return true;
+  }, []);
+
+  const gen = useSseGeneration({ onEvent });
+  const { error } = gen;
+  const generating = gen.isRunning;
+  const generate = useCallback(() => gen.run(`/api/clients/${client.id}/financials`), [gen, client.id]);
 
   function copyAll() {
     if (!data) return;
@@ -86,10 +62,15 @@ export function FinancialsView({ client, brief, initialData }: {
               {copied ? "✓ Copied" : "Copy JSON"}
             </button>
           )}
-          <button onClick={generate} disabled={generating || !brief}
-            className="bg-primary text-white font-medium px-4 py-2 rounded-md-token text-sm disabled:opacity-50 hover:opacity-90">
-            {generating ? "Generating…" : data ? "Regenerate" : "Generate Model"}
-          </button>
+          <GenerateButton
+            action="module.financials.run"
+            isRunning={generating}
+            onRun={generate}
+            onCancel={gen.cancel}
+            disabled={!brief}
+            label={data ? "Regenerate" : "Generate Model"}
+            className="bg-primary text-white font-medium px-4 py-2 rounded-md-token text-sm disabled:opacity-50 hover:opacity-90"
+          />
         </div>
       </div>
 
@@ -102,7 +83,7 @@ export function FinancialsView({ client, brief, initialData }: {
           Building financial model…
         </div>
       )}
-      {error && <div className="glass-card p-4 text-sm text-danger">{error}</div>}
+      {error && <div className="glass-card p-4 text-sm text-danger" role="alert">{error}</div>}
 
       {data && (
         <>

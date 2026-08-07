@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Client, Brief } from "@/lib/schemas";
+import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
+import { GenerateButton } from "@/components/common/GenerateButton";
 import type { ArtifactRef } from "@/lib/repo";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,47 +32,23 @@ interface Props {
 export function AttractionMatrixView({ client, brief, analyses }: Props) {
   const [creative, setCreative] = useState("");
   const [result, setResult] = useState<AnyObj | null>(null);
-  const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [viewHistory, setViewHistory] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  async function analyze() {
-    setGenerating(true);
-    setError(null);
-    setResult(null);
-    try {
-      const res = await fetch(`/api/clients/${client.id}/attraction-matrix`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ creative }),
-      });
-      if (!res.ok || !res.body) {
-        const b = await res.json().catch(() => null);
-        setError(b?.error ?? `HTTP ${res.status}`);
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx = buf.indexOf("\n\n");
-        while (idx >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2); idx = buf.indexOf("\n\n");
-          if (!line.startsWith("data: ")) continue;
-          const evt = JSON.parse(line.slice(6)) as AnyObj;
-          if (evt.type === "done") setResult(evt.data as AnyObj);
-          if (evt.type === "error") setError(String(evt.error));
-        }
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally { setGenerating(false); }
-  }
+  const onStart = useCallback(() => setResult(null), []);
+  const onEvent = useCallback((evt: SseEvent) => {
+    if (evt.type !== "done") return false;
+    setResult(evt.data as AnyObj);
+    return true;
+  }, []);
+
+  const gen = useSseGeneration({ onEvent, onStart });
+  const { error } = gen;
+  const generating = gen.isRunning;
+  const analyze = useCallback(
+    () => gen.run(`/api/clients/${client.id}/attraction-matrix`, { creative }),
+    [gen, client.id, creative],
+  );
 
   function copy(key: string, text: string) {
     navigator.clipboard.writeText(text);
@@ -128,11 +106,15 @@ export function AttractionMatrixView({ client, brief, analyses }: Props) {
             />
           </label>
           {error && <p className="text-sm" style={{ color: "var(--color-error)" }}>{error}</p>}
-          <button onClick={analyze} disabled={generating || !creative.trim()} className="btn-primary">
-            {generating
-              ? <span className="flex items-center gap-2"><span className="spinner" />Analizando…</span>
-              : "Analizar con Attraction Matrix"}
-          </button>
+          <GenerateButton
+            action="module.attraction-matrix.run"
+            isRunning={generating}
+            onRun={analyze}
+            onCancel={gen.cancel}
+            disabled={!creative.trim()}
+            label="Analizar con Attraction Matrix"
+            runningLabel="Analizando…"
+          />
         </div>
       )}
 

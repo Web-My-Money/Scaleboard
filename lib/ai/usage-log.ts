@@ -10,6 +10,9 @@ export interface UsageRecord {
   model: ModelId;
   inputTokens: number;
   outputTokens: number;
+  /** Cached prompt tokens, billed at ~10% of the input rate. */
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
   durationMs: number;
 }
 
@@ -34,7 +37,10 @@ export async function logUsage(
     model,
     inputTokens: usage.inputTokens,
     outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheCreationTokens: usage.cacheCreationTokens,
     durationMs,
   };
-  await appendJsonLine(file, record);
+  // Never let telemetry break a generation the user already paid for.
+  await appendJsonLine(file, record).catch(() => undefined);
 }

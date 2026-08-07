@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Client, Brief } from "@/lib/schemas";
+import { useSseGeneration, type SseEvent } from "@/lib/hooks/useSseGeneration";
+import { GenerateButton } from "@/components/common/GenerateButton";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyObj = Record<string, any>;
@@ -37,51 +39,28 @@ export function EmailFlowsView({ client, brief, savedFlows }: Props) {
     savedFlows.forEach(({ type, data }) => { init[type] = data as AnyObj | null; });
     return init;
   });
-  const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
   const currentFlow = flows[activeFlow];
   const config = FLOW_CONFIG.find((f) => f.type === activeFlow)!;
 
-  async function generate() {
-    setGenerating(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/clients/${client.id}/email-flows`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ flowType: activeFlow }),
-      });
-      if (!res.ok || !res.body) {
-        const b = await res.json().catch(() => null);
-        setError(b?.error ?? `HTTP ${res.status}`);
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx = buf.indexOf("\n\n");
-        while (idx >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2);
-          idx = buf.indexOf("\n\n");
-          if (!line.startsWith("data: ")) continue;
-          const evt = JSON.parse(line.slice(6)) as AnyObj;
-          if (evt.type === "done") setFlows((f) => ({ ...f, [activeFlow]: evt.data as AnyObj }));
-          if (evt.type === "error") setError(String(evt.error));
-        }
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setGenerating(false);
-    }
-  }
+  const onEvent = useCallback(
+    (evt: SseEvent) => {
+      if (evt.type !== "done") return false;
+      const flowType = String(evt.flowType ?? activeFlow);
+      setFlows((f) => ({ ...f, [flowType]: evt.data as AnyObj }));
+      return true;
+    },
+    [activeFlow],
+  );
+
+  const gen = useSseGeneration({ onEvent });
+  const { error } = gen;
+  const generating = gen.isRunning;
+  const generate = useCallback(
+    () => gen.run(`/api/clients/${client.id}/email-flows`, { flowType: activeFlow }),
+    [gen, client.id, activeFlow],
+  );
 
   function copyText(key: string, text: string) {
     navigator.clipboard.writeText(text);
@@ -180,15 +159,14 @@ export function EmailFlowsView({ client, brief, savedFlows }: Props) {
                 </button>
               </>
             )}
-            <button
-              onClick={generate}
-              disabled={generating || !brief}
-              className="btn-primary"
-            >
-              {generating ? (
-                <span className="flex items-center gap-2"><span className="spinner" /> Generating…</span>
-              ) : currentFlow ? "Regenerate" : "Generate Flow"}
-            </button>
+            <GenerateButton
+              action="module.email-flows.edit"
+              isRunning={generating}
+              onRun={generate}
+              onCancel={gen.cancel}
+              disabled={!brief}
+              label={currentFlow ? "Regenerate" : "Generate Flow"}
+            />
           </div>
         </div>
 

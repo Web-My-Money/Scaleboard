@@ -5,6 +5,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getGuidelinesRepo } from "@/lib/guidelines";
 import { requireApiPermission, jsonError } from "@/lib/api/guards";
+import { isSafeSegment, parseModuleId } from "@/lib/api/validate";
 
 export async function GET(
   _req: NextRequest,
@@ -13,7 +14,10 @@ export async function GET(
   const { module, id } = await params;
   const gate = await requireApiPermission("client.view");
   if ("error" in gate) return gate.error;
-  const text = await getGuidelinesRepo().readAppGuideline(module as never, id);
+  const moduleId = parseModuleId(module);
+  if (!moduleId) return jsonError("Unknown module", 404);
+  if (!isSafeSegment(id)) return jsonError("Invalid document id", 400);
+  const text = await getGuidelinesRepo().readAppGuideline(moduleId, id);
   if (text === null) return jsonError("Not found", 404);
   return new NextResponse(text, { headers: { "content-type": "text/markdown; charset=utf-8" } });
 }
@@ -25,6 +29,9 @@ export async function DELETE(
   const { module, id } = await params;
   const gate = await requireApiPermission("settings.app");
   if ("error" in gate) return gate.error;
-  await getGuidelinesRepo().deleteAppGuideline(module as never, id);
+  const moduleId = parseModuleId(module);
+  if (!moduleId) return jsonError("Unknown module", 404);
+  if (!isSafeSegment(id)) return jsonError("Invalid document id", 400);
+  await getGuidelinesRepo().deleteAppGuideline(moduleId, id);
   return new NextResponse(null, { status: 204 });
 }
