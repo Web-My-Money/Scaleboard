@@ -1,0 +1,111 @@
+#!/bin/sh
+# WMM local verification floor — runs before every `git push`, blocking it on failure.
+#
+# GitHub Actions is frozen org-wide, so NOTHING runs in the cloud on push or PR.
+# This hook is therefore the only automated code check WMM has. See
+# docs/NON_ACTIONS_CI_CD_ENGINE.md in wmm-agents for the whole picture.
+#
+# Install (or refresh) it in every local repo with:
+#   node wmm-agents/scripts/wmm-agent-guard.mjs --install-hooks
+# which copies THIS file into each repo's .git/hooks/pre-push. That location
+# needs no per-repo `git config core.hooksPath`, which is what previously made
+# the `.githooks/` copies of this script dead code in every checkout.
+#
+# Emergency bypass: git push --no-verify
+
+repo_root=$(git rev-parse --show-toplevel) || exit 1
+
+is_zero() {
+  case "$1" in ''|*[!0]*) return 1 ;; *) return 0 ;; esac
+}
+
+# ---------------------------------------------------------------------------
+# 1. Reject conflict markers and hardcoded secrets in the commits being pushed.
+#
+# The previous version of this hook scanned `git diff --cached`, i.e. the INDEX.
+# By pre-push time the work is already committed, so the index is empty and both
+# checks passed unconditionally — they never inspected a single real change.
+#
+# Scan the actual pushed range instead. Git feeds pre-push one line per ref on
+# stdin, as "<local ref> <local sha> <remote ref> <remote sha>".
+# ---------------------------------------------------------------------------
+range_diff=$(mktemp) || exit 1
+trap 'rm -f "$range_diff"' EXIT
+
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ -n "${local_sha:-}" ] || continue
+  is_zero "$local_sha" && continue   # branch deletion — nothing to inspect
+
+  if is_zero "${remote_sha:-}"; then
+    # New branch on the remote: diff against where it forked from, not against
+    # the whole of history.
+    base=$(git merge-base "$local_sha" refs/remotes/origin/HEAD 2>/dev/null) ||
+      base=$(git merge-base "$local_sha" '@{upstream}' 2>/dev/null) ||
+      base=$(git rev-parse "$local_sha^" 2>/dev/null) ||
+      continue
+  else
+    base=$remote_sha
+  fi
+
+  git diff "$base" "$local_sha" >>"$range_diff" 2>/dev/null || true
+done
+
+if [ -s "$range_diff" ]; then
+  # Only `<<<<<<<` and `>>>>>>>` are checked, deliberately. A run of `=` is also
+  # a valid Markdown heading underline, and matching it blocked ordinary docs.
+  if grep -qE '^\+(<<<<<<<|>>>>>>>)' "$range_diff"; then
+    echo "Pre-push BLOCKED: unresolved merge conflict markers in the pushed commits."
+    echo "Search for '<<<<<<<' in the files above, resolve, and re-commit."
+    exit 1
+  fi
+
+  # Two things this deliberately gets right that the old hook did not:
+  #  - `^\+` — only ADDED lines. Without it, REMOVING a previously-committed
+  #    secret matches its own deletion line and the push is blocked forever,
+  #    making the one fix the hook exists to encourage impossible to push.
+  #  - a required VALUE after the name. The old hook matched the bare variable
+  #    name, so any doc or code merely referring to one of these keys was blocked.
+  if grep -qiE '^\+.*((SUPABASE_SERVICE_ROLE_KEY|OPENROUTER_API_KEY|OMNIROUTER_API_KEY|DEEPSEEK_API_KEY|ANTHROPIC_API_KEY|RAILWAY_TOKEN)[[:space:]]*[=:][[:space:]]*.?[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{36}|sk-[A-Za-z0-9]{32,})' "$range_diff"; then
+    echo "Pre-push BLOCKED: a hardcoded secret VALUE appears in the pushed commits."
+    echo "Move it to an environment variable. If this is a false positive, push with --no-verify."
+    exit 1
+  fi
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Full local verification (lint + typecheck + build) — the actual CI floor.
+#
+# Several WMM repos keep the app in web/ rather than at the root, so find the
+# package.json that really defines `verify` instead of assuming the root. The
+# old template had the `cd web` step commented out, which meant it would have
+# failed on every web/-subdir repo had it ever run.
+# ---------------------------------------------------------------------------
+verify_dir=""
+for candidate in "$repo_root" "$repo_root/web"; do
+  [ -f "$candidate/package.json" ] || continue
+  if grep -qE '"verify"[[:space:]]*:' "$candidate/package.json"; then
+    verify_dir=$candidate
+    break
+  fi
+done
+
+if [ -z "$verify_dir" ]; then
+  echo "Pre-push: no \"verify\" npm script in this repo (checked ./ and ./web) — skipping build verification."
+  echo "          Conflict-marker and secret scans above still ran."
+  exit 0
+fi
+
+echo "Pre-push: running npm run verify in ${verify_dir}..."
+cd "$verify_dir" || exit 1
+npm run verify
+status=$?
+
+if [ "$status" -ne 0 ]; then
+  echo ""
+  echo "Pre-push verify FAILED — push aborted."
+  echo "GitHub Actions is frozen org-wide, so this hook is the only automated check."
+  echo "Fix the failure above, or bypass for a genuine emergency with: git push --no-verify"
+  exit "$status"
+fi
+
+exit 0
